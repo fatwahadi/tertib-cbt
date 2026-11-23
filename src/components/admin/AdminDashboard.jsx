@@ -38,7 +38,8 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
   const [searchUser, setSearchUser] = useState('');
   const [examCardModal, setExamCardModal] = useState(null);
 
-  // State Jadwal Ujian
+  // State Jadwal Ujian (Tambah & Edit)
+  const [editingScheduleId, setEditingScheduleId] = useState(null);
   const [scheduleDate, setScheduleDate] = useState('');
   const [sessionsPerDay, setSessionsPerDay] = useState(2);
   const [scheduleSlots, setScheduleSlots] = useState([
@@ -73,6 +74,77 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
   ].sort();
 
   const availableSubjects = [...new Set(exams.map((e) => e.subject).filter(Boolean))].sort();
+
+  const logoUrl = `${window.location.origin}/logo.png`;
+
+  const buildPdfHeaderHtml = (subtitle) => `
+    <div class="header-kop">
+      <img src="${logoUrl}" alt="Logo Sekolah" class="kop-logo" onerror="this.style.display='none'" />
+      <div class="kop-text">
+        <h1>MTs Subanul Yaum</h1>
+        <p>${subtitle}</p>
+      </div>
+    </div>
+  `;
+
+  const sharedKopStyles = `
+    .header-kop {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      border-bottom: 3px double #1e293b;
+      padding-bottom: 10px;
+      margin-bottom: 16px;
+    }
+    .kop-logo {
+      width: 56px;
+      height: 56px;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+    .kop-text {
+      text-align: center;
+    }
+    .kop-text h1 {
+      margin: 0;
+      font-size: 18px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .kop-text p {
+      margin: 4px 0 0 0;
+      font-size: 12px;
+      color: #475569;
+    }
+  `;
+
+  const autoPrintScript = `
+    <script>
+      window.onload = function() {
+        var imgs = document.images;
+        var loaded = 0;
+        if (!imgs || imgs.length === 0) {
+          setTimeout(function() { window.print(); }, 250);
+          return;
+        }
+        function checkDone() {
+          loaded++;
+          if (loaded >= imgs.length) {
+            setTimeout(function() { window.print(); }, 250);
+          }
+        }
+        for (var i = 0; i < imgs.length; i++) {
+          if (imgs[i].complete) {
+            checkDone();
+          } else {
+            imgs[i].onload = checkDone;
+            imgs[i].onerror = checkDone;
+          }
+        }
+      };
+    </script>
+  `;
 
   const formatIndoDate = (dateStr) => {
     if (!dateStr) return '-';
@@ -357,7 +429,39 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
     setSelectedUserIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
-  // ==================== JADWAL UJIAN & PRINT PDF ====================
+  // ==================== JADWAL UJIAN (TAMBAH, EDIT, HAPUS, PRINT PDF) ====================
+  const resetScheduleForm = () => {
+    setEditingScheduleId(null);
+    setScheduleDate('');
+    setSessionsPerDay(2);
+    setScheduleSlots([
+      { session: 1, start_time: '07:30', end_time: '09:00', subject: '', class_name: '', room: '', proctor_name: '' },
+      { session: 2, start_time: '09:30', end_time: '11:00', subject: '', class_name: '', room: '', proctor_name: '' },
+    ]);
+  };
+
+  const handleEditScheduleClick = (sch) => {
+    const existingSlots = Array.isArray(sch.slots) && sch.slots.length > 0
+      ? sch.slots.map((sl, idx) => ({
+          session: sl.session || idx + 1,
+          start_time: sl.start_time || '07:30',
+          end_time: sl.end_time || '09:00',
+          subject: sl.subject || '',
+          class_name: sl.class_name || sl.target_class || '',
+          room: sl.room || '',
+          proctor_name: sl.proctor_name || '',
+        }))
+      : [
+          { session: 1, start_time: '07:30', end_time: '09:00', subject: '', class_name: '', room: '', proctor_name: '' },
+        ];
+
+    setEditingScheduleId(sch.id);
+    setScheduleDate(sch.exam_date || '');
+    setSessionsPerDay(existingSlots.length);
+    setScheduleSlots(existingSlots);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleSessionsCountChange = (count) => {
     const n = Math.max(1, Math.min(6, Number(count) || 1));
     setSessionsPerDay(n);
@@ -390,18 +494,32 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
     }
     setSavingSchedule(true);
     try {
-      const { error } = await supabase.from('exam_schedules').insert([
-        {
-          exam_date: scheduleDate,
-          sessions_per_day: sessionsPerDay,
-          slots: scheduleSlots,
-        },
-      ]);
+      const normalizedSlots = scheduleSlots.map((sl, idx) => ({
+        ...sl,
+        session: idx + 1,
+        class_name: String(sl.class_name || '').trim().toUpperCase(),
+      }));
+
+      const payload = {
+        exam_date: scheduleDate,
+        sessions_per_day: sessionsPerDay,
+        slots: normalizedSlots,
+      };
+
+      let error = null;
+      if (editingScheduleId) {
+        const res = await supabase.from('exam_schedules').update(payload).eq('id', editingScheduleId);
+        error = res.error;
+      } else {
+        const res = await supabase.from('exam_schedules').insert([payload]);
+        error = res.error;
+      }
+
       if (error) {
         showToast(`Gagal menyimpan jadwal: ${error.message}`, 'error');
       } else {
-        showToast('Jadwal ujian berhasil disimpan!');
-        setScheduleDate('');
+        showToast(editingScheduleId ? 'Jadwal ujian berhasil diperbarui!' : 'Jadwal ujian berhasil disimpan!');
+        resetScheduleForm();
         await refreshData();
       }
     } finally {
@@ -417,6 +535,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
       if (error) {
         showToast(`Gagal menghapus jadwal: ${error.message}`, 'error');
       } else {
+        if (editingScheduleId === id) resetScheduleForm();
         showToast('Jadwal ujian berhasil dihapus.');
         await refreshData();
       }
@@ -484,9 +603,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         <title>Jadwal Pelaksanaan Ujian & Pengawas</title>
         <style>
           body { font-family: Arial, Helvetica, sans-serif; padding: 24px; color: #1e293b; }
-          .header { text-align: center; border-bottom: 3px double #1e293b; padding-bottom: 10px; margin-bottom: 18px; }
-          .header h1 { margin: 0; font-size: 18px; text-transform: uppercase; }
-          .header p { margin: 4px 0 0 0; font-size: 12px; color: #475569; }
+          ${sharedKopStyles}
           table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
           th, td { border: 1px solid #94a3b8; padding: 6px 8px; }
           th { background: #f1f5f9; text-align: center; }
@@ -496,10 +613,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         </style>
       </head>
       <body>
-        <div class="header">
-          <h1>MTs Subanul Yaum</h1>
-          <p>Jadwal Pelaksanaan Ujian Online & Daftar Pengawas Ruang</p>
-        </div>
+        ${buildPdfHeaderHtml('Jadwal Pelaksanaan Ujian Online & Daftar Pengawas Ruang')}
         ${blocksHtml}
         <div class="footer">
           <div class="sign">
@@ -508,7 +622,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
             <p><strong><u>Administrator Ujian</u></strong></p>
           </div>
         </div>
-        <script>window.onload = function() { setTimeout(function() { window.print(); }, 250); };</script>
+        ${autoPrintScript}
       </body>
       </html>
     `);
@@ -618,9 +732,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         <title>Daftar Token & Paket Soal Ujian</title>
         <style>
           body { font-family: Arial, Helvetica, sans-serif; padding: 24px; color: #1e293b; }
-          .header { text-align: center; border-bottom: 3px double #1e293b; padding-bottom: 10px; margin-bottom: 16px; }
-          .header h1 { margin: 0; font-size: 18px; text-transform: uppercase; }
-          .header p { margin: 4px 0 0 0; font-size: 12px; color: #475569; }
+          ${sharedKopStyles}
           table { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 24px; }
           th, td { border: 1px solid #94a3b8; padding: 6px 8px; }
           th { background: #f1f5f9; text-align: center; }
@@ -630,10 +742,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         </style>
       </head>
       <body>
-        <div class="header">
-          <h1>MTs Subanul Yaum</h1>
-          <p>Daftar Token & Paket Soal Ujian Online (Pegangan Panitia & Pengawas)</p>
-        </div>
+        ${buildPdfHeaderHtml('Daftar Token & Paket Soal Ujian Online (Pegangan Panitia & Pengawas)')}
         <table>
           <thead>
             <tr>
@@ -656,7 +765,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
             <p><strong><u>Administrator Ujian</u></strong></p>
           </div>
         </div>
-        <script>window.onload = function() { setTimeout(function() { window.print(); }, 250); };</script>
+        ${autoPrintScript}
       </body>
       </html>
     `);
@@ -820,9 +929,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         <title>Rekap Nilai Seluruh Mapel - Admin</title>
         <style>
           body { font-family: Arial, Helvetica, sans-serif; padding: 24px; color: #1e293b; }
-          .header { text-align: center; border-bottom: 3px double #1e293b; padding-bottom: 10px; margin-bottom: 16px; }
-          .header h1 { margin: 0; font-size: 18px; text-transform: uppercase; }
-          .header p { margin: 4px 0 0 0; font-size: 12px; color: #475569; }
+          ${sharedKopStyles}
           table { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 24px; }
           th, td { border: 1px solid #94a3b8; padding: 6px 8px; }
           th { background: #f1f5f9; text-align: center; }
@@ -832,10 +939,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         </style>
       </head>
       <body>
-        <div class="header">
-          <h1>MTs Subanul Yaum</h1>
-          <p>Rekapitulasi Nilai Ujian Online (Kelas: ${gradeClassFilter} | Mapel: ${gradeSubjectFilter})</p>
-        </div>
+        ${buildPdfHeaderHtml(`Rekapitulasi Nilai Ujian Online (Kelas: ${gradeClassFilter} | Mapel: ${gradeSubjectFilter})`)}
         <table>
           <thead>
             <tr>
@@ -860,7 +964,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
             <p><strong><u>Administrator Ujian</u></strong></p>
           </div>
         </div>
-        <script>window.onload = function() { setTimeout(function() { window.print(); }, 250); };</script>
+        ${autoPrintScript}
       </body>
       </html>
     `);
@@ -911,8 +1015,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         <title>Rapor Nilai Ujian - ${stu.name}</title>
         <style>
           body { font-family: Arial, Helvetica, sans-serif; padding: 28px; color: #1e293b; }
-          .header { text-align: center; border-bottom: 3px double #1e293b; padding-bottom: 12px; margin-bottom: 20px; }
-          .header h1 { margin: 0; font-size: 18px; text-transform: uppercase; }
+          ${sharedKopStyles}
           .meta { width: 100%; margin-bottom: 18px; font-size: 13px; }
           table.grades { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 20px; }
           table.grades th, table.grades td { border: 1px solid #94a3b8; padding: 8px; }
@@ -922,10 +1025,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         </style>
       </head>
       <body>
-        <div class="header">
-          <h1>MTs Subanul Yaum</h1>
-          <p>Laporan Hasil Evaluasi / Ujian Online Siswa</p>
-        </div>
+        ${buildPdfHeaderHtml('Laporan Hasil Evaluasi / Ujian Online Siswa')}
         <table class="meta">
           <tr>
             <td><strong>Nama Siswa</strong>: ${stu.name}</td>
@@ -958,7 +1058,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
             <p><strong><u>Administrator Ujian</u></strong></p>
           </div>
         </div>
-        <script>window.onload = function() { setTimeout(function() { window.print(); }, 250); };</script>
+        ${autoPrintScript}
       </body>
       </html>
     `);
@@ -1243,7 +1343,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
                 <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
                   <tr>
                     <th className="px-4 py-3 w-10 text-center">
-                     <label className="inline-flex items-center justify-center cursor-pointer relative">
+                      <label className="inline-flex items-center justify-center cursor-pointer relative">
                         <input
                           type="checkbox"
                           checked={allFilteredSelected}
@@ -1278,7 +1378,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
                     return (
                       <tr key={u.id} className={isChecked ? 'bg-rose-50/50' : 'hover:bg-slate-50'}>
                         <td className="px-4 py-3 text-center">
-                         <label className="inline-flex items-center justify-center cursor-pointer relative">
+                          <label className="inline-flex items-center justify-center cursor-pointer relative">
                             <input
                               type="checkbox"
                               checked={isChecked}
@@ -1387,22 +1487,43 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         </div>
       )}
 
-      {/* TAB 2: JADWAL UJIAN + CETAK PDF */}
+      {/* TAB 2: JADWAL UJIAN + EDIT + CETAK PDF */}
       {tab === 'schedules' && (
         <div className="space-y-6">
           <form onSubmit={handleSaveSchedule} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-bold text-slate-800 text-base">Tambah Jadwal Pelaksanaan Ujian</h2>
-              {schedules.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => handlePrintSchedulesPDF(schedules)}
-                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>Cetak PDF Semua Jadwal</span>
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                <h2 className="font-bold text-slate-800 text-base">
+                  {editingScheduleId ? 'Edit Jadwal Pelaksanaan Ujian' : 'Tambah Jadwal Pelaksanaan Ujian'}
+                </h2>
+                {editingScheduleId && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-bold">
+                    Mode Edit
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {editingScheduleId && (
+                  <button
+                    type="button"
+                    onClick={resetScheduleForm}
+                    className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl"
+                  >
+                    Batal Edit
+                  </button>
+                )}
+                {schedules.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handlePrintSchedulesPDF(schedules)}
+                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>Cetak PDF Semua Jadwal</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1423,7 +1544,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
                   onChange={(e) => handleSessionsCountChange(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white font-semibold"
                 >
-                  {[1, 2, 3, 4].map((n) => (
+                  {[1, 2, 3, 4, 5, 6].map((n) => (
                     <option key={n} value={n}>
                       {n} Sesi
                     </option>
@@ -1494,22 +1615,52 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
               ))}
             </div>
 
-            <button
-              type="submit"
-              disabled={savingSchedule}
-              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white text-xs font-bold rounded-xl inline-flex items-center gap-2"
-            >
-              {savingSchedule && <RefreshCw className="w-4 h-4 animate-spin" />}
-              <span>{savingSchedule ? 'Menyimpan Jadwal...' : 'Simpan Jadwal Ujian'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={savingSchedule}
+                className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white text-xs font-bold rounded-xl inline-flex items-center gap-2"
+              >
+                {savingSchedule && <RefreshCw className="w-4 h-4 animate-spin" />}
+                <span>
+                  {savingSchedule
+                    ? 'Menyimpan Jadwal...'
+                    : editingScheduleId
+                    ? 'Simpan Perubahan Jadwal'
+                    : 'Simpan Jadwal Ujian'}
+                </span>
+              </button>
+              {editingScheduleId && (
+                <button
+                  type="button"
+                  onClick={resetScheduleForm}
+                  className="px-4 py-2.5 border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl"
+                >
+                  Batal
+                </button>
+              )}
+            </div>
           </form>
 
           <div className="space-y-3">
             {schedules.map((sch) => (
-              <div key={sch.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div
+                key={sch.id}
+                className={`bg-white rounded-2xl border shadow-sm overflow-hidden ${
+                  editingScheduleId === sch.id ? 'border-amber-400 ring-2 ring-amber-200' : 'border-slate-200'
+                }`}
+              >
                 <div className="bg-slate-800 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold text-sm">{formatIndoDate(sch.exam_date)}</span>
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleEditScheduleClick(sch)}
+                      className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => handlePrintSchedulesPDF([sch])}
