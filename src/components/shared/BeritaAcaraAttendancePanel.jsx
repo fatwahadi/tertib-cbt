@@ -158,6 +158,7 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
       return;
     }
 
+    const logoUrl = `${window.location.origin}/logo.png`;
     const dateObj = new Date(`${meta.examDate}T00:00:00`);
     const dayName = dateObj.toLocaleDateString('id-ID', { weekday: 'long' });
     const fullDateIndo = dateObj.toLocaleDateString('id-ID', {
@@ -196,10 +197,20 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
         <title>Berita Acara & Absensi - ${activeExam.title}</title>
         <style>
           body { font-family: "Times New Roman", Times, serif; padding: 26px 32px; color: #0f172a; font-size: 13px; line-height: 1.5; }
-          .kop { text-align: center; border-bottom: 3px double #0f172a; padding-bottom: 10px; margin-bottom: 16px; }
-          .kop h1 { margin: 0; font-size: 17px; text-transform: uppercase; letter-spacing: 0.5px; }
-          .kop h2 { margin: 3px 0 0 0; font-size: 15px; text-transform: uppercase; }
-          .kop p { margin: 3px 0 0 0; font-size: 12px; }
+          .kop {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            border-bottom: 3px double #0f172a;
+            padding-bottom: 10px;
+            margin-bottom: 16px;
+          }
+          .kop-logo { width: 58px; height: 58px; object-fit: contain; flex-shrink: 0; }
+          .kop-text { text-align: center; }
+          .kop-text h1 { margin: 0; font-size: 17px; text-transform: uppercase; letter-spacing: 0.5px; }
+          .kop-text h2 { margin: 3px 0 0 0; font-size: 15px; text-transform: uppercase; }
+          .kop-text p { margin: 3px 0 0 0; font-size: 12px; }
           .section-title { font-weight: bold; text-transform: uppercase; font-size: 13.5px; margin: 14px 0 8px 0; text-decoration: underline; }
           .meta-table { width: 100%; border-collapse: collapse; margin: 10px 0 14px 0; }
           .meta-table td { padding: 3px 6px; vertical-align: top; }
@@ -221,9 +232,12 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
       </head>
       <body>
         <div class="kop">
-          <h1>${meta.schoolName}</h1>
-          <h2>Berita Acara Pelaksanaan ${meta.examEvent}</h2>
-          <p>Tahun Pelajaran 2026/2027</p>
+          <img src="${logoUrl}" alt="Logo Sekolah" class="kop-logo" onerror="this.style.display='none'" />
+          <div class="kop-text">
+            <h1>${meta.schoolName}</h1>
+            <h2>Berita Acara Pelaksanaan ${meta.examEvent}</h2>
+            <p>Tahun Pelajaran 2026/2027</p>
+          </div>
         </div>
 
         <p style="text-align:justify;">
@@ -277,9 +291,12 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
 
         <div class="page-break"></div>
         <div class="kop">
-          <h1>${meta.schoolName}</h1>
-          <h2>Daftar Hadir (Absensi) Peserta Ujian Online</h2>
-          <p>Mapel: <strong>${activeExam.subject}</strong> • Kelas: <strong>${activeExam.target_class}</strong> • Tanggal: ${fullDateIndo}</p>
+          <img src="${logoUrl}" alt="Logo Sekolah" class="kop-logo" onerror="this.style.display='none'" />
+          <div class="kop-text">
+            <h1>${meta.schoolName}</h1>
+            <h2>Daftar Hadir (Absensi) Peserta Ujian Online</h2>
+            <p>Mapel: <strong>${activeExam.subject}</strong> • Kelas: <strong>${activeExam.target_class}</strong> • Tanggal: ${fullDateIndo}</p>
+          </div>
         </div>
 
         <table class="absen-table">
@@ -312,7 +329,26 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
 
         <script>
           window.onload = function() {
-            setTimeout(function() { window.print(); }, 300);
+            var imgs = document.images;
+            var loaded = 0;
+            if (!imgs || imgs.length === 0) {
+              setTimeout(function() { window.print(); }, 300);
+              return;
+            }
+            function checkDone() {
+              loaded++;
+              if (loaded >= imgs.length) {
+                setTimeout(function() { window.print(); }, 300);
+              }
+            }
+            for (var i = 0; i < imgs.length; i++) {
+              if (imgs[i].complete) {
+                checkDone();
+              } else {
+                imgs[i].onload = checkDone;
+                imgs[i].onerror = checkDone;
+              }
+            }
           };
         </script>
       </body>
