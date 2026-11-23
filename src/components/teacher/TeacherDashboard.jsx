@@ -664,6 +664,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
       return;
     }
 
+    const logoUrl = `${window.location.origin}/logo.png`;
     const avgScore = Math.round(
       studentSubs.reduce((acc, cur) => acc + (Number(cur.total_score) || 0), 0) / studentSubs.length
     );
@@ -699,9 +700,19 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         <title>Laporan Nilai Ujian - ${stu.name}</title>
         <style>
           body { font-family: Arial, Helvetica, sans-serif; padding: 28px; color: #1e293b; }
-          .header { text-align: center; border-bottom: 3px double #1e293b; padding-bottom: 12px; margin-bottom: 20px; }
-          .header h1 { margin: 0; font-size: 18px; text-transform: uppercase; letter-spacing: 0.5px; }
-          .header p { margin: 4px 0 0 0; font-size: 12px; color: #475569; }
+          .header-kop {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            border-bottom: 3px double #1e293b;
+            padding-bottom: 12px;
+            margin-bottom: 20px;
+          }
+          .kop-logo { width: 56px; height: 56px; object-fit: contain; flex-shrink: 0; }
+          .kop-text { text-align: center; }
+          .kop-text h1 { margin: 0; font-size: 18px; text-transform: uppercase; letter-spacing: 0.5px; }
+          .kop-text p { margin: 4px 0 0 0; font-size: 12px; color: #475569; }
           .meta { width: 100%; margin-bottom: 18px; font-size: 13px; }
           .meta td { padding: 3px 6px; }
           table.grades { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 24px; }
@@ -714,9 +725,12 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         </style>
       </head>
       <body>
-        <div class="header">
-          <h1>MTs Subanul Yaum</h1>
-          <p>Laporan Hasil Evaluasi / Ujian Online Siswa</p>
+        <div class="header-kop">
+          <img src="${logoUrl}" alt="Logo Sekolah" class="kop-logo" onerror="this.style.display='none'" />
+          <div class="kop-text">
+            <h1>MTs Subanul Yaum</h1>
+            <p>Laporan Hasil Evaluasi / Ujian Online Siswa</p>
+          </div>
         </div>
         <table class="meta">
           <tr>
@@ -758,7 +772,21 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
             <p><strong><u>${currentUser.name}</u></strong></p>
           </div>
         </div>
-        <script>window.onload = function() { setTimeout(function() { window.print(); }, 250); };</script>
+        <script>
+          window.onload = function() {
+            var imgs = document.images;
+            var loaded = 0;
+            if (!imgs || imgs.length === 0) { setTimeout(function() { window.print(); }, 250); return; }
+            function checkDone() {
+              loaded++;
+              if (loaded >= imgs.length) setTimeout(function() { window.print(); }, 250);
+            }
+            for (var i = 0; i < imgs.length; i++) {
+              if (imgs[i].complete) checkDone();
+              else { imgs[i].onload = checkDone; imgs[i].onerror = checkDone; }
+            }
+          };
+        </script>
       </body>
       </html>
     `);
