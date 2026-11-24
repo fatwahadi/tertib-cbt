@@ -793,6 +793,234 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     printWindow.document.close();
   };
 
+  const handlePrintProctorSchedulePDF = () => {
+    const myProctorDays = schedules
+      .map((sch) => {
+        const mySlots = (sch.slots || []).filter(
+          (sl) =>
+            String(sl.proctor_name || '').trim().toLowerCase() ===
+            String(currentUser.name || '').trim().toLowerCase()
+        );
+        return { ...sch, mySlots };
+      })
+      .filter((sch) => sch.mySlots.length > 0);
+
+    if (myProctorDays.length === 0) {
+      showToast('Anda belum memiliki jadwal mengawas untuk dicetak.', 'error');
+      return;
+    }
+
+    const printWindow = window.open('', '_blank', 'width=950,height=720');
+    if (!printWindow) {
+      showToast('Pop-up diblokir oleh browser. Izinkan pop-up untuk mencetak PDF.', 'error');
+      return;
+    }
+
+    const logoUrl = `${window.location.origin}/logo.png`;
+
+    const formatIndoDate = (dateStr) => {
+      if (!dateStr) return '-';
+      const d = new Date(`${dateStr}T00:00:00`);
+      if (Number.isNaN(d.getTime())) return dateStr;
+      return d.toLocaleDateString('id-ID', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      });
+    };
+
+    const daysHtml = myProctorDays
+      .map((sch) => {
+        const rowsHtml = sch.mySlots
+          .map(
+            (sl, idx) => `
+            <tr>
+              <td style="text-align:center;">${idx + 1}</td>
+              <td style="text-align:center;">
+                <span class="session-pill">Sesi ${sl.session || idx + 1}</span>
+              </td>
+              <td style="text-align:center; font-weight:bold; color:#0c4a6e;">
+                ${sl.start_time || '-'} – ${sl.end_time || '-'} WIB
+              </td>
+              <td><strong>${sl.subject || '-'}</strong></td>
+              <td style="text-align:center;">
+                <span class="class-badge">${sl.class_name || sl.target_class || '-'}</span>
+              </td>
+              <td style="text-align:center; font-weight:bold; color:#0369a1;">
+                ${sl.room || '-'}
+              </td>
+            </tr>
+          `
+          )
+          .join('');
+
+        return `
+          <div class="day-card">
+            <div class="day-header">
+              <span>📅 ${formatIndoDate(sch.exam_date)}</span>
+              <span class="day-count">${sch.mySlots.length} Tugas Mengawas</span>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:40px;">No</th>
+                  <th style="width:85px;">Sesi</th>
+                  <th style="width:135px;">Waktu Ujian</th>
+                  <th>Mata Pelajaran</th>
+                  <th style="width:105px;">Kelas</th>
+                  <th style="width:115px;">Ruang Ujian</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        `;
+      })
+      .join('');
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <title>Jadwal Mengawas Ujian - ${currentUser.name}</title>
+        <style>
+          * { box-sizing: border-box; }
+          body {
+            font-family: Arial, Helvetica, sans-serif;
+            padding: 24px;
+            color: #1e293b;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .header-kop {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            border-bottom: 3px double #0f172a;
+            padding-bottom: 10px;
+            margin-bottom: 16px;
+          }
+          .kop-logo { width: 56px; height: 56px; object-fit: contain; flex-shrink: 0; }
+          .kop-text { text-align: center; }
+          .kop-text h1 { margin: 0; font-size: 18px; text-transform: uppercase; letter-spacing: 0.5px; }
+          .kop-text p { margin: 4px 0 0 0; font-size: 12px; color: #475569; }
+          .proctor-info {
+            background: #f0f9ff;
+            border: 1px solid #bae6fd;
+            border-left: 4px solid #0284c7;
+            border-radius: 8px;
+            padding: 10px 14px;
+            margin-bottom: 18px;
+            font-size: 13px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+          }
+          .day-card {
+            border: 1.5px solid #cbd5e1;
+            border-radius: 10px;
+            overflow: hidden;
+            margin-bottom: 16px;
+            page-break-inside: avoid;
+          }
+          .day-header {
+            background: #0f172a;
+            color: #ffffff;
+            padding: 9px 14px;
+            font-weight: bold;
+            font-size: 12.5px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 3px solid #0ea5e9;
+          }
+          .day-count {
+            font-size: 11px;
+            font-weight: normal;
+            background: rgba(255, 255, 255, 0.15);
+            padding: 2px 10px;
+            border-radius: 999px;
+          }
+          table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+          th, td { border-bottom: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; padding: 7px 9px; }
+          th:last-child, td:last-child { border-right: none; }
+          tr:last-child td { border-bottom: none; }
+          th { background: #f8fafc; color: #475569; font-size: 10.5px; text-transform: uppercase; text-align: center; }
+          .session-pill {
+            display: inline-block;
+            background: #0284c7;
+            color: #ffffff;
+            font-weight: bold;
+            font-size: 10.5px;
+            padding: 2px 8px;
+            border-radius: 5px;
+          }
+          .class-badge {
+            display: inline-block;
+            background: #f1f5f9;
+            border: 1px solid #cbd5e1;
+            font-weight: bold;
+            padding: 2px 8px;
+            border-radius: 4px;
+          }
+          .footer {
+            display: flex;
+            justify-content: flex-end;
+            font-size: 12px;
+            margin-top: 24px;
+            page-break-inside: avoid;
+          }
+          .sign { text-align: center; width: 220px; }
+          @media print { body { padding: 0; } @page { margin: 12mm; } }
+        </style>
+      </head>
+      <body>
+        <div class="header-kop">
+          <img src="${logoUrl}" alt="Logo Sekolah" class="kop-logo" onerror="this.style.display='none'" />
+          <div class="kop-text">
+            <h1>MTs Subanul Yaum</h1>
+            <p>Jadwal Tugas Pengawas Ruang Ujian Online</p>
+          </div>
+        </div>
+
+        <div class="proctor-info">
+          <div>Nama Pengawas Ruang: <strong>${currentUser.name}</strong></div>
+          <div>Tanggal Cetak: <strong>${new Date().toLocaleDateString('id-ID', { dateStyle: 'long' })}</strong></div>
+        </div>
+
+        ${daysHtml}
+
+        <div class="footer">
+          <div class="sign">
+            <p>Pengawas Ruang Ujian,</p>
+            <br/><br/><br/>
+            <p><strong><u>${currentUser.name}</u></strong></p>
+          </div>
+        </div>
+
+        <script>
+          window.onload = function() {
+            var imgs = document.images;
+            var loaded = 0;
+            if (!imgs || imgs.length === 0) { setTimeout(function() { window.print(); }, 250); return; }
+            function checkDone() {
+              loaded++;
+              if (loaded >= imgs.length) setTimeout(function() { window.print(); }, 250);
+            }
+            for (var i = 0; i < imgs.length; i++) {
+              if (imgs[i].complete) checkDone();
+              else { imgs[i].onload = checkDone; imgs[i].onerror = checkDone; }
+            }
+          };
+        </script>
+      </body>
+      </html>
+    `);
+    printWindow.document.close();
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex overflow-x-auto gap-2 pb-1">
