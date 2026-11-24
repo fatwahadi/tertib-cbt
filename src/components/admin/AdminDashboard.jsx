@@ -39,13 +39,18 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
   const [examCardModal, setExamCardModal] = useState(null);
 
   // State Jadwal Ujian (Tambah & Edit)
+  // State Jadwal Ujian Berbasis Sesi & Sub-Sesi (Paralel Kelas/Mapel/Ruang)
+  const createDefaultSessionGroups = (count = 2) =>
+    Array.from({ length: count }, (_, idx) => ({
+      session: idx + 1,
+      start_time: idx === 0 ? '07:30' : '09:30',
+      end_time: idx === 0 ? '09:00' : '11:00',
+      items: [{ subject: '', class_name: '', room: '', proctor_name: '' }],
+    }));
+
   const [editingScheduleId, setEditingScheduleId] = useState(null);
   const [scheduleDate, setScheduleDate] = useState('');
-  const [sessionsPerDay, setSessionsPerDay] = useState(2);
-  const [scheduleSlots, setScheduleSlots] = useState([
-    { session: 1, start_time: '07:30', end_time: '09:00', subject: '', class_name: '', room: '', proctor_name: '' },
-    { session: 2, start_time: '09:30', end_time: '11:00', subject: '', class_name: '', room: '', proctor_name: '' },
-  ]);
+  const [sessionGroups, setSessionGroups] = useState(() => createDefaultSessionGroups(2));
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [deletingScheduleId, setDeletingScheduleId] = useState(null);
 
