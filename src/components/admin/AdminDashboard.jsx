@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import {
   Users, Calendar, KeyRound, RotateCcw, Award, FileText, Activity,
   UserPlus, FileSpreadsheet, Download, Upload, Camera, Trash2,
-  Printer, RefreshCw, Copy, CreditCard, Edit3
+  Printer, RefreshCw, Copy, CreditCard, Edit3, Settings, Plus
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { compressPhotoFile } from '../../utils/mediaUpload';
@@ -12,6 +12,8 @@ import LiveMonitoringPanel from '../shared/LiveMonitoringPanel';
 import BeritaAcaraAttendancePanel from '../shared/BeritaAcaraAttendancePanel';
 import CloneExamModal from '../shared/CloneExamModal';
 import ExamCardModal from './ExamCardModal';
+
+const MASTER_SCHEDULE_STORAGE_KEY = 'cbt_admin_schedule_master_v1';
 
 export default function AdminDashboard({ users, exams, submissions, schedules = [], refreshData, showToast }) {
   const [tab, setTab] = useState('users'); // users | schedules | tokens | retakes | grades | live | berita_acara
@@ -38,20 +40,107 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
   const [searchUser, setSearchUser] = useState('');
   const [examCardModal, setExamCardModal] = useState(null);
 
-  // State Jadwal Ujian Berbasis Sesi & Sub-Sesi (Paralel Kelas/Mapel/Ruang)
-  const createDefaultSessionGroups = (count = 2) =>
-    Array.from({ length: count }, (_, idx) => ({
-      session: idx + 1,
-      start_time: idx === 0 ? '07:30' : '09:30',
-      end_time: idx === 0 ? '09:00' : '11:00',
-      items: [{ subject: '', class_name: '', room: '', proctor_name: '' }],
-    }));
+  const availableClasses = [
+    ...new Set(users.filter((u) => u.role === 'siswa').map((u) => u.class_name).filter(Boolean)),
+  ].sort();
 
+  const availableSubjects = [...new Set(exams.map((e) => e.subject).filter(Boolean))].sort();
+
+  // ==================== MASTER PENGATURAN JADWAL (KELAS-RUANG & JAM DEFAULT) ====================
+  const [showMasterConfig, setShowMasterConfig] = useState(false);
+  const [masterClassRooms, setMasterClassRooms] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(MASTER_SCHEDULE_STORAGE_KEY) || 'null');
+      if (saved?.classRooms && Array.isArray(saved.classRooms) && saved.classRooms.length > 0) {
+        return saved.classRooms;
+      }
+    } catch (e) {}
+    return [];
+  });
+
+  const [masterSessionTemplates, setMasterSessionTemplates] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(MASTER_SCHEDULE_STORAGE_KEY) || 'null');
+      if (saved?.sessionTemplates && Array.isArray(saved.sessionTemplates) && saved.sessionTemplates.length > 0) {
+        return saved.sessionTemplates;
+      }
+    } catch (e) {}
+    return [
+      { session: 1, start_time: '07:30', end_time: '09:00' },
+      { session: 2, start_time: '09:30', end_time: '11:00' },
+    ];
+  });
+
+  const [newMasterClass, setNewMasterClass] = useState('');
+  const [newMasterRoom, setNewMasterRoom] = useState('');
+
+  // Sinkronisasi awal Master Kelas dari daftar akun siswa jika belum pernah diatur
+  useEffect(() => {
+    if (masterClassRooms.length === 0 && availableClasses.length > 0) {
+      const initial = availableClasses.map((cls, idx) => ({
+        class_name: cls,
+        room: `Ruang ${String(idx + 1).padStart(2, '0')}`,
+      }));
+      setMasterClassRooms(initial);
+    }
+  }, [availableClasses, masterClassRooms.length]);
+
+  const persistMasterConfig = (nextClassRooms, nextTemplates) => {
+    try {
+      localStorage.setItem(
+        MASTER_SCHEDULE_STORAGE_KEY,
+        JSON.stringify({
+          classRooms: nextClassRooms,
+          sessionTemplates: nextTemplates,
+        })
+      );
+    } catch (e) {}
+  };
+
+  const buildGroupsFromMaster = (
+    templates = masterSessionTemplates,
+    classRooms = masterClassRooms
+  ) => {
+    const safeTemplates =
+      templates.length > 0
+        ? templates
+        : [
+            { session: 1, start_time: '07:30', end_time: '09:00' },
+            { session: 2, start_time: '09:30', end_time: '11:00' },
+          ];
+
+    const safeClassItems =
+      classRooms.length > 0
+        ? classRooms.map((cr) => ({
+            subject: '',
+            class_name: cr.class_name,
+            room: cr.room || '',
+            proctor_name: '',
+          }))
+        : [{ subject: '', class_name: '', room: '', proctor_name: '' }];
+
+    return safeTemplates.map((tpl, idx) => ({
+      session: idx + 1,
+      start_time: tpl.start_time || '07:30',
+      end_time: tpl.end_time || '09:00',
+      items: safeClassItems.map((it) => ({ ...it })),
+    }));
+  };
+
+  // State Jadwal Ujian Berbasis Sesi & Sub-Sesi
   const [editingScheduleId, setEditingScheduleId] = useState(null);
   const [scheduleDate, setScheduleDate] = useState('');
-  const [sessionGroups, setSessionGroups] = useState(() => createDefaultSessionGroups(2));
+  const [sessionGroups, setSessionGroups] = useState(() => buildGroupsFromMaster());
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [deletingScheduleId, setDeletingScheduleId] = useState(null);
+
+  // Perbarui template form jadwal baru otomatis ketika Master berubah (selama tidak sedang mode edit)
+  useEffect(() => {
+    if (!editingScheduleId) {
+      setSessionGroups(buildGroupsFromMaster(masterSessionTemplates, masterClassRooms));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [masterClassRooms, masterSessionTemplates]);
 
   // State Token & Paket Soal (Tabel + Filter Waktu Diujikan + Print PDF)
   const [cloningExam, setCloningExam] = useState(null);
@@ -73,12 +162,6 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
   const [reportClassFilter, setReportClassFilter] = useState('');
   const [reportStudentId, setReportStudentId] = useState('');
 
-  const availableClasses = [
-    ...new Set(users.filter((u) => u.role === 'siswa').map((u) => u.class_name).filter(Boolean)),
-  ].sort();
-
-  const availableSubjects = [...new Set(exams.map((e) => e.subject).filter(Boolean))].sort();
-
   const logoUrl = `${window.location.origin}/logo.png`;
 
   const buildPdfHeaderHtml = (subtitle) => `
@@ -97,9 +180,9 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
       align-items: center;
       justify-content: center;
       gap: 14px;
-      border-bottom: 3px double #1e293b;
+      border-bottom: 3px double #0f172a;
       padding-bottom: 10px;
-      margin-bottom: 16px;
+      margin-bottom: 18px;
     }
     .kop-logo {
       width: 56px;
@@ -114,7 +197,8 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
       margin: 0;
       font-size: 18px;
       text-transform: uppercase;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.6px;
+      color: #0f172a;
     }
     .kop-text p {
       margin: 4px 0 0 0;
@@ -433,11 +517,85 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
     setSelectedUserIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
+  // ==================== KELOLA MASTER KELAS-RUANG & JAM SESI DEFAULT ====================
+  const handleAddMasterClassRoom = () => {
+    const cls = newMasterClass.trim().toUpperCase();
+    const rm = newMasterRoom.trim();
+    if (!cls) {
+      showToast('Isi nama kelas terlebih dahulu.', 'error');
+      return;
+    }
+    const existsIdx = masterClassRooms.findIndex((item) => item.class_name === cls);
+    let updated;
+    if (existsIdx >= 0) {
+      updated = masterClassRooms.map((item, i) => (i === existsIdx ? { class_name: cls, room: rm } : item));
+    } else {
+      updated = [...masterClassRooms, { class_name: cls, room: rm }];
+    }
+    setMasterClassRooms(updated);
+    persistMasterConfig(updated, masterSessionTemplates);
+    setNewMasterClass('');
+    setNewMasterRoom('');
+    showToast(`Master kelas ${cls} berhasil disimpan.`);
+  };
+
+  const handleUpdateMasterClassRoom = (idx, field, val) => {
+    const updated = masterClassRooms.map((item, i) =>
+      i === idx ? { ...item, [field]: field === 'class_name' ? val.toUpperCase() : val } : item
+    );
+    setMasterClassRooms(updated);
+    persistMasterConfig(updated, masterSessionTemplates);
+  };
+
+  const handleDeleteMasterClassRoom = (idx) => {
+    const updated = masterClassRooms.filter((_, i) => i !== idx);
+    setMasterClassRooms(updated);
+    persistMasterConfig(updated, masterSessionTemplates);
+  };
+
+  const handleSyncClassesFromStudents = () => {
+    if (availableClasses.length === 0) {
+      showToast('Belum ada data kelas di daftar akun siswa.', 'error');
+      return;
+    }
+    const existingMap = new Map(masterClassRooms.map((item) => [item.class_name, item.room]));
+    const merged = availableClasses.map((cls, idx) => ({
+      class_name: cls,
+      room: existingMap.get(cls) || `Ruang ${String(idx + 1).padStart(2, '0')}`,
+    }));
+    setMasterClassRooms(merged);
+    persistMasterConfig(merged, masterSessionTemplates);
+    showToast(`Berhasil menyinkronkan ${merged.length} kelas dari akun siswa!`);
+  };
+
+  const handleMasterSessionCountChange = (count) => {
+    const n = Math.max(1, Math.min(6, Number(count) || 1));
+    const next = [...masterSessionTemplates];
+    while (next.length < n) {
+      next.push({
+        session: next.length + 1,
+        start_time: '08:00',
+        end_time: '09:30',
+      });
+    }
+    const trimmed = next.slice(0, n).map((item, i) => ({ ...item, session: i + 1 }));
+    setMasterSessionTemplates(trimmed);
+    persistMasterConfig(masterClassRooms, trimmed);
+  };
+
+  const handleUpdateMasterSessionTime = (idx, field, val) => {
+    const updated = masterSessionTemplates.map((tpl, i) =>
+      i === idx ? { ...tpl, [field]: val } : tpl
+    );
+    setMasterSessionTemplates(updated);
+    persistMasterConfig(masterClassRooms, updated);
+  };
+
   // ==================== JADWAL UJIAN (SESI + SUB-SESI) ====================
   const resetScheduleForm = () => {
     setEditingScheduleId(null);
     setScheduleDate('');
-    setSessionGroups(createDefaultSessionGroups(2));
+    setSessionGroups(buildGroupsFromMaster(masterSessionTemplates, masterClassRooms));
   };
 
   const handleEditScheduleClick = (sch) => {
@@ -467,7 +625,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
 
     setEditingScheduleId(sch.id);
     setScheduleDate(sch.exam_date || '');
-    setSessionGroups(parsedGroups.length > 0 ? parsedGroups : createDefaultSessionGroups(1));
+    setSessionGroups(parsedGroups.length > 0 ? parsedGroups : buildGroupsFromMaster());
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -476,11 +634,23 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
     setSessionGroups((prev) => {
       const next = prev.map((g, i) => ({ ...g, session: i + 1 }));
       while (next.length < n) {
+        const nextIdx = next.length;
+        const tpl = masterSessionTemplates[nextIdx] || { start_time: '08:00', end_time: '09:30' };
+        const defaultItems =
+          masterClassRooms.length > 0
+            ? masterClassRooms.map((cr) => ({
+                subject: '',
+                class_name: cr.class_name,
+                room: cr.room || '',
+                proctor_name: '',
+              }))
+            : [{ subject: '', class_name: '', room: '', proctor_name: '' }];
+
         next.push({
-          session: next.length + 1,
-          start_time: '08:00',
-          end_time: '09:30',
-          items: [{ subject: '', class_name: '', room: '', proctor_name: '' }],
+          session: nextIdx + 1,
+          start_time: tpl.start_time,
+          end_time: tpl.end_time,
+          items: defaultItems,
         });
       }
       return next.slice(0, n);
@@ -497,10 +667,39 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
     setSessionGroups((prev) =>
       prev.map((grp, i) => {
         if (i !== sIdx) return grp;
-        const nextItems = grp.items.map((it, j) => (j === itemIdx ? { ...it, [field]: val } : it));
+        const nextItems = grp.items.map((it, j) => {
+          if (j !== itemIdx) return it;
+          if (field === 'class_name') {
+            const upperCls = String(val || '').toUpperCase();
+            const matchedMaster = masterClassRooms.find(
+              (cr) => cr.class_name.toUpperCase() === upperCls.trim()
+            );
+            return {
+              ...it,
+              class_name: upperCls,
+              room: matchedMaster ? matchedMaster.room : it.room,
+            };
+          }
+          return { ...it, [field]: val };
+        });
         return { ...grp, items: nextItems };
       })
     );
+  };
+
+  const applySubjectToAllInSession = (sIdx) => {
+    setSessionGroups((prev) =>
+      prev.map((grp, i) => {
+        if (i !== sIdx || grp.items.length === 0) return grp;
+        const firstSubj = grp.items[0].subject;
+        if (!firstSubj.trim()) return grp;
+        return {
+          ...grp,
+          items: grp.items.map((it) => ({ ...it, subject: firstSubj })),
+        };
+      })
+    );
+    showToast(`Mata pelajaran baris pertama diterapkan ke seluruh kelas di Sesi ${sIdx + 1}.`);
   };
 
   const addSubItem = (sIdx, copyPrevSubject = true) => {
@@ -600,13 +799,14 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
     }
   };
 
+  // ==================== PRINT PDF JADWAL UJIAN (DESAIN TERPISAH PER SESI) ====================
   const handlePrintSchedulesPDF = (targetSchedules = schedules) => {
     if (!targetSchedules || targetSchedules.length === 0) {
       showToast('Belum ada jadwal ujian yang tersedia untuk dicetak.', 'error');
       return;
     }
 
-    const printWindow = window.open('', '_blank', 'width=950,height=700');
+    const printWindow = window.open('', '_blank', 'width=980,height=740');
     if (!printWindow) {
       showToast('Pop-up diblokir browser. Izinkan pop-up untuk mencetak PDF.', 'error');
       return;
@@ -614,46 +814,77 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
 
     const blocksHtml = targetSchedules
       .map((sch) => {
-        const rows = (sch.slots || [])
-          .map((sl, idx, arr) => {
-            const prev = arr[idx - 1];
-            const isSameSession =
-              prev &&
-              Number(prev.session) === Number(sl.session) &&
-              prev.start_time === sl.start_time &&
-              prev.end_time === sl.end_time;
+        // Kelompokkan slots berdasarkan Sesi & Jam agar tiap sesi tercetak sebagai blok kartu tersendiri
+        const sessionMap = new Map();
+        (sch.slots || []).forEach((sl, idx) => {
+          const sessNum = Number(sl.session) || idx + 1;
+          const key = `${sessNum}_${sl.start_time || ''}_${sl.end_time || ''}`;
+          if (!sessionMap.has(key)) {
+            sessionMap.set(key, {
+              session: sessNum,
+              start_time: sl.start_time || '-',
+              end_time: sl.end_time || '-',
+              items: [],
+            });
+          }
+          sessionMap.get(key).items.push(sl);
+        });
+
+        const groupedSessions = Array.from(sessionMap.values()).sort((a, b) => a.session - b.session);
+
+        const sessionsHtml = groupedSessions
+          .map((grp) => {
+            const subRows = grp.items
+              .map(
+                (sl, rIdx) => `
+                <tr>
+                  <td style="text-align:center; color:#64748b; font-weight:bold;">${rIdx + 1}</td>
+                  <td><strong style="color:#0f172a;">${sl.subject || '-'}</strong></td>
+                  <td style="text-align:center;">
+                    <span class="class-badge">${sl.class_name || sl.target_class || '-'}</span>
+                  </td>
+                  <td style="text-align:center; font-weight:600; color:#0369a1;">${sl.room || '-'}</td>
+                  <td>${sl.proctor_name || '-'}</td>
+                </tr>
+              `
+              )
+              .join('');
 
             return `
-            <tr>
-              <td style="text-align:center;">${isSameSession ? '↳' : `Sesi ${sl.session || idx + 1}`}</td>
-              <td style="text-align:center;">${isSameSession ? '<em>idem</em>' : `${sl.start_time || '-'} - ${sl.end_time || '-'}`}</td>
-              <td><strong>${sl.subject || '-'}</strong></td>
-              <td style="text-align:center;">${sl.class_name || sl.target_class || '-'}</td>
-              <td style="text-align:center;">${sl.room || '-'}</td>
-              <td>${sl.proctor_name || '-'}</td>
-            </tr>
-          `;
+              <div class="session-card">
+                <div class="session-banner">
+                  <div class="session-left">
+                    <span class="session-pill">SESI ${grp.session}</span>
+                    <span class="session-time">Pukul ${grp.start_time} – ${grp.end_time} WIB</span>
+                  </div>
+                  <div class="session-right">${grp.items.length} Ruang / Kelas</div>
+                </div>
+                <table class="session-table">
+                  <thead>
+                    <tr>
+                      <th style="width:42px;">No</th>
+                      <th>Mata Pelajaran</th>
+                      <th style="width:105px;">Kelas</th>
+                      <th style="width:115px;">Ruang Ujian</th>
+                      <th style="width:230px;">Pengawas Ruang</th>
+                    </tr>
+                  </thead>
+                  <tbody>${subRows}</tbody>
+                </table>
+              </div>
+            `;
           })
           .join('');
 
         return `
-          <div style="margin-bottom: 18px; page-break-inside: avoid;">
-            <div style="background:#1e293b; color:#fff; padding:7px 12px; font-weight:bold; font-size:12px;">
-              ${formatIndoDate(sch.exam_date)}
+          <div class="day-container">
+            <div class="day-header">
+              <span>📅 ${formatIndoDate(sch.exam_date)}</span>
+              <span class="day-meta">${groupedSessions.length} Sesi Pelaksanaan</span>
             </div>
-            <table>
-              <thead>
-                <tr>
-                  <th style="width:70px;">Sesi</th>
-                  <th style="width:110px;">Waktu</th>
-                  <th>Mata Pelajaran</th>
-                  <th style="width:90px;">Kelas</th>
-                  <th style="width:90px;">Ruang</th>
-                  <th>Pengawas Ruang</th>
-                </tr>
-              </thead>
-              <tbody>${rows}</tbody>
-            </table>
+            <div class="sessions-wrapper">
+              ${sessionsHtml}
+            </div>
           </div>
         `;
       })
@@ -665,14 +896,142 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
       <head>
         <title>Jadwal Pelaksanaan Ujian & Pengawas</title>
         <style>
-          body { font-family: Arial, Helvetica, sans-serif; padding: 24px; color: #1e293b; }
+          * { box-sizing: border-box; }
+          body {
+            font-family: Arial, Helvetica, sans-serif;
+            padding: 24px;
+            color: #1e293b;
+            background: #ffffff;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
           ${sharedKopStyles}
-          table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
-          th, td { border: 1px solid #94a3b8; padding: 6px 8px; }
-          th { background: #f1f5f9; text-align: center; }
-          .footer { display: flex; justify-content: flex-end; font-size: 12px; margin-top: 24px; }
-          .sign { text-align: center; width: 220px; }
-          @media print { @page { margin: 12mm; } }
+          .day-container {
+            margin-bottom: 24px;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 10px;
+            overflow: hidden;
+            background: #f8fafc;
+            page-break-inside: avoid;
+          }
+          .day-header {
+            background: #0f172a;
+            color: #ffffff;
+            padding: 10px 14px;
+            font-weight: bold;
+            font-size: 13px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 3px solid #0ea5e9;
+          }
+          .day-meta {
+            font-size: 11px;
+            font-weight: normal;
+            background: rgba(255, 255, 255, 0.14);
+            padding: 3px 10px;
+            border-radius: 999px;
+          }
+          .sessions-wrapper {
+            padding: 12px;
+          }
+          .session-card {
+            background: #ffffff;
+            border: 1px solid #bae6fd;
+            border-left: 4px solid #0284c7;
+            border-radius: 8px;
+            margin-bottom: 12px;
+            overflow: hidden;
+            page-break-inside: avoid;
+          }
+          .session-card:last-child {
+            margin-bottom: 0;
+          }
+          .session-banner {
+            background: #e0f2fe;
+            padding: 7px 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #bae6fd;
+          }
+          .session-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+          }
+          .session-pill {
+            background: #0284c7;
+            color: #ffffff;
+            font-weight: bold;
+            font-size: 11px;
+            padding: 3px 10px;
+            border-radius: 5px;
+            letter-spacing: 0.5px;
+          }
+          .session-time {
+            font-weight: bold;
+            font-size: 12px;
+            color: #0c4a6e;
+          }
+          .session-right {
+            font-size: 11px;
+            color: #0369a1;
+            font-weight: bold;
+          }
+          table.session-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 11.5px;
+          }
+          table.session-table th,
+          table.session-table td {
+            border-bottom: 1px solid #e2e8f0;
+            border-right: 1px solid #e2e8f0;
+            padding: 6px 9px;
+          }
+          table.session-table th:last-child,
+          table.session-table td:last-child {
+            border-right: none;
+          }
+          table.session-table tr:last-child td {
+            border-bottom: none;
+          }
+          table.session-table th {
+            background: #f8fafc;
+            color: #475569;
+            font-size: 10.5px;
+            text-transform: uppercase;
+            text-align: center;
+          }
+          table.session-table tbody tr:nth-child(even) {
+            background: #fcfdfe;
+          }
+          .class-badge {
+            display: inline-block;
+            background: #f1f5f9;
+            border: 1px solid #cbd5e1;
+            color: #0f172a;
+            font-weight: bold;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 11px;
+          }
+          .footer {
+            display: flex;
+            justify-content: flex-end;
+            font-size: 12px;
+            margin-top: 22px;
+            page-break-inside: avoid;
+          }
+          .sign {
+            text-align: center;
+            width: 220px;
+          }
+          @media print {
+            body { padding: 0; }
+            @page { margin: 12mm; }
+          }
         </style>
       </head>
       <body>
@@ -1550,9 +1909,163 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         </div>
       )}
 
-      {/* TAB 2: JADWAL UJIAN (SESI + SUB-SESI PARALEL) + EDIT + CETAK PDF */}
+      {/* TAB 2: JADWAL UJIAN (MASTER KELAS-RUANG + DEFAULT JAM + SUB-SESI + PDF TERPISAH PER SESI) */}
       {tab === 'schedules' && (
         <div className="space-y-6">
+          {/* PANEL PENGATURAN MASTER KELAS, RUANG UJIAN & JAM SESI DEFAULT */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-5 py-3.5 bg-indigo-50/70 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Settings className="w-4 h-4 text-indigo-600" />
+                <div>
+                  <h3 className="font-bold text-slate-800 text-sm">
+                    Pengaturan Master Kelas, Ruang Ujian & Jam Sesi Default
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Saat ini terdaftar <b>{masterClassRooms.length} Kelas</b> & <b>{masterSessionTemplates.length} Sesi Default</b> yang otomatis terisi saat membuat jadwal baru.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMasterConfig((v) => !v)}
+                className="px-3.5 py-1.5 rounded-xl bg-white border border-indigo-200 hover:bg-indigo-600 hover:text-white text-indigo-700 text-xs font-bold transition"
+              >
+                {showMasterConfig ? 'Tutup Pengaturan Master ▲' : 'Atur Master Kelas & Jam Default ▼'}
+              </button>
+            </div>
+
+            {showMasterConfig && (
+              <div className="p-5 grid grid-cols-1 lg:grid-cols-2 gap-6 bg-slate-50/50">
+                {/* Kolom Kiri: Master Kelas & Ruang Ujian */}
+                <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider">
+                      1. Master Kelas & Ruang Ujian
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={handleSyncClassesFromStudents}
+                      className="text-[11px] font-bold text-indigo-600 hover:underline inline-flex items-center gap-1"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Tarik dari Akun Siswa</span>
+                    </button>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Nama Kelas (cth: VII-A)"
+                      value={newMasterClass}
+                      onChange={(e) => setNewMasterClass(e.target.value)}
+                      className="w-1/2 px-3 py-1.5 rounded-lg border border-slate-300 text-xs uppercase"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Ruang Ujian (cth: Ruang 01)"
+                      value={newMasterRoom}
+                      onChange={(e) => setNewMasterRoom(e.target.value)}
+                      className="w-1/2 px-3 py-1.5 rounded-lg border border-slate-300 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddMasterClassRoom}
+                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Tambah</span>
+                    </button>
+                  </div>
+
+                  <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
+                    {masterClassRooms.map((cr, idx) => (
+                      <div key={idx} className="px-3 py-2 flex items-center gap-2 bg-white">
+                        <input
+                          type="text"
+                          value={cr.class_name}
+                          onChange={(e) => handleUpdateMasterClassRoom(idx, 'class_name', e.target.value)}
+                          className="w-28 px-2 py-1 rounded border border-slate-200 text-xs font-bold uppercase"
+                        />
+                        <span className="text-slate-400 text-xs">→</span>
+                        <input
+                          type="text"
+                          value={cr.room}
+                          placeholder="Nama Ruang"
+                          onChange={(e) => handleUpdateMasterClassRoom(idx, 'room', e.target.value)}
+                          className="flex-1 px-2 py-1 rounded border border-slate-200 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMasterClassRoom(idx)}
+                          className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                          title="Hapus Kelas dari Master"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                    {masterClassRooms.length === 0 && (
+                      <p className="text-center py-4 text-xs text-slate-400">
+                        Belum ada daftar kelas. Tambahkan kelas di atas atau klik "Tarik dari Akun Siswa".
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Kolom Kanan: Template Jumlah Sesi & Jam Default */}
+                <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider">
+                      2. Default Jumlah Sesi & Jam Ujian
+                    </h4>
+                    <select
+                      value={masterSessionTemplates.length}
+                      onChange={(e) => handleMasterSessionCountChange(e.target.value)}
+                      className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-bold bg-white"
+                    >
+                      {[1, 2, 3, 4, 5, 6].map((n) => (
+                        <option key={n} value={n}>
+                          {n} Sesi Default
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-2">
+                    {masterSessionTemplates.map((tpl, idx) => (
+                      <div
+                        key={idx}
+                        className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2"
+                      >
+                        <span className="text-xs font-extrabold text-indigo-700">Sesi {idx + 1}</span>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="time"
+                            value={tpl.start_time}
+                            onChange={(e) => handleUpdateMasterSessionTime(idx, 'start_time', e.target.value)}
+                            className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs bg-white font-semibold"
+                          />
+                          <span className="text-xs text-slate-500">s/d</span>
+                          <input
+                            type="time"
+                            value={tpl.end_time}
+                            onChange={(e) => handleUpdateMasterSessionTime(idx, 'end_time', e.target.value)}
+                            className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs bg-white font-semibold"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    *Perubahan pada Master otomatis disimpan dan langsung diterapkan pada form pembuatan jadwal baru di bawah.
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* FORM INPUT / EDIT JADWAL PELAKSANAAN UJIAN */}
           <form onSubmit={handleSaveSchedule} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1567,6 +2080,17 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {!editingScheduleId && (
+                  <button
+                    type="button"
+                    onClick={() => setSessionGroups(buildGroupsFromMaster())}
+                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl inline-flex items-center gap-1"
+                    title="Muat ulang seluruh kelas & jam dari pengaturan Master"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Reset ke Template Master</span>
+                  </button>
+                )}
                 {editingScheduleId && (
                   <button
                     type="button"
@@ -1601,7 +2125,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Jumlah Sesi Utama Per Hari</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Jumlah Sesi Utama Hari Ini</label>
                 <select
                   value={sessionGroups.length}
                   onChange={(e) => handleSessionsCountChange(e.target.value)}
@@ -1616,11 +2140,18 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
               </div>
             </div>
 
-            {/* Daftar Kartu Sesi Utama + Sub-Sesi di Dalamnya */}
+            {/* Datalist pilihan kelas dari Master agar mudah dipilih atau diketik */}
+            <datalist id="master-classes-datalist">
+              {masterClassRooms.map((cr) => (
+                <option key={cr.class_name} value={cr.class_name} />
+              ))}
+            </datalist>
+
+            {/* Daftar Kartu Sesi Utama + Sub-Sesi Kelas Otomatis */}
             <div className="space-y-4">
               {sessionGroups.map((grp, sIdx) => (
                 <div key={sIdx} className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-3">
-                  {/* Header Sesi Utama (Jam Mulai & Jam Selesai Berlaku Untuk Semua Sub-Sesi di Dalamnya) */}
+                  {/* Header Sesi Utama */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <span className="px-3 py-1 rounded-lg bg-indigo-600 text-white font-extrabold text-xs">
@@ -1644,17 +2175,29 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
                         />
                       </div>
                       <span className="text-[11px] text-slate-500">
-                        ({grp.items.length} kelas / ruang paralel)
+                        ({grp.items.length} kelas aktif di sesi ini)
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => addSubItem(sIdx, true)}
-                      className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold transition"
-                    >
-                      + Tambah Sub-Sesi (Kelas / Ruang)
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {grp.items.length > 1 && grp.items[0]?.subject?.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => applySubjectToAllInSession(sIdx)}
+                          className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold transition"
+                          title="Salin mata pelajaran dari baris #1 ke seluruh kelas di sesi ini"
+                        >
+                          Samakan Mapel "{grp.items[0].subject}"
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => addSubItem(sIdx, true)}
+                        className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold transition"
+                      >
+                        + Tambah Sub-Sesi
+                      </button>
+                    </div>
                   </div>
 
                   {/* Daftar Sub-Sesi di Jam yang Sama */}
@@ -1668,25 +2211,15 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
                           #{sIdx + 1}.{itemIdx + 1}
                         </div>
 
-                        <div className="sm:col-span-3">
-                          <input
-                            type="text"
-                            required
-                            placeholder="Mata Pelajaran"
-                            value={item.subject}
-                            onChange={(e) => updateSubItem(sIdx, itemIdx, 'subject', e.target.value)}
-                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs"
-                          />
-                        </div>
-
                         <div className="sm:col-span-2">
                           <input
                             type="text"
                             required
-                            placeholder="Kelas (cth: VII-A)"
+                            list="master-classes-datalist"
+                            placeholder="Kelas"
                             value={item.class_name}
                             onChange={(e) => updateSubItem(sIdx, itemIdx, 'class_name', e.target.value)}
-                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs uppercase"
+                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold uppercase bg-indigo-50/40"
                           />
                         </div>
 
@@ -1696,6 +2229,17 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
                             placeholder="Ruang Ujian"
                             value={item.room}
                             onChange={(e) => updateSubItem(sIdx, itemIdx, 'room', e.target.value)}
+                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-indigo-700"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <input
+                            type="text"
+                            required
+                            placeholder="Mata Pelajaran"
+                            value={item.subject}
+                            onChange={(e) => updateSubItem(sIdx, itemIdx, 'subject', e.target.value)}
                             className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs"
                           />
                         </div>
@@ -1722,7 +2266,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
                             <button
                               type="button"
                               onClick={() => removeSubItem(sIdx, itemIdx)}
-                              title="Hapus Sub-Sesi Ini"
+                              title="Hapus Kelas Ini dari Sesi"
                               className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1763,90 +2307,121 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
             </div>
           </form>
 
-          {/* Kartu Daftar Jadwal Tersimpan (Sub-Sesi di Sesi yang Sama Tampil Rapi Terkelompok) */}
-          <div className="space-y-3">
-            {schedules.map((sch) => (
-              <div
-                key={sch.id}
-                className={`bg-white rounded-2xl border shadow-sm overflow-hidden ${
-                  editingScheduleId === sch.id ? 'border-amber-400 ring-2 ring-amber-200' : 'border-slate-200'
-                }`}
-              >
-                <div className="bg-slate-800 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-sm">{formatIndoDate(sch.exam_date)}</span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleEditScheduleClick(sch)}
-                      className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-bold inline-flex items-center gap-1"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Edit</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handlePrintSchedulesPDF([sch])}
-                      className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold inline-flex items-center gap-1"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      <span>Cetak PDF</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={deletingScheduleId === sch.id}
-                      onClick={() => handleDeleteSchedule(sch.id)}
-                      className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 rounded-lg text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
-                    >
-                      {deletingScheduleId === sch.id ? (
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Trash2 className="w-3.5 h-3.5" />
-                      )}
-                      <span>{deletingScheduleId === sch.id ? 'Menghapus...' : 'Hapus'}</span>
-                    </button>
+          {/* DAFTAR JADWAL TERSIMPAN (TERPISAH RAPI PER KARTU SESI) */}
+          <div className="space-y-4">
+            {schedules.map((sch) => {
+              const sessionMap = new Map();
+              (sch.slots || []).forEach((sl, idx) => {
+                const sessNum = Number(sl.session) || idx + 1;
+                const key = `${sessNum}_${sl.start_time || ''}_${sl.end_time || ''}`;
+                if (!sessionMap.has(key)) {
+                  sessionMap.set(key, {
+                    session: sessNum,
+                    start_time: sl.start_time || '-',
+                    end_time: sl.end_time || '-',
+                    items: [],
+                  });
+                }
+                sessionMap.get(key).items.push(sl);
+              });
+              const groupedSessions = Array.from(sessionMap.values()).sort((a, b) => a.session - b.session);
+
+              return (
+                <div
+                  key={sch.id}
+                  className={`bg-white rounded-2xl border shadow-sm overflow-hidden ${
+                    editingScheduleId === sch.id ? 'border-amber-400 ring-2 ring-amber-200' : 'border-slate-200'
+                  }`}
+                >
+                  <div className="bg-slate-800 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-bold text-sm">{formatIndoDate(sch.exam_date)}</span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold">
+                        {groupedSessions.length} Sesi
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleEditScheduleClick(sch)}
+                        className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePrintSchedulesPDF([sch])}
+                        className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Cetak PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingScheduleId === sch.id}
+                        onClick={() => handleDeleteSchedule(sch.id)}
+                        className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 rounded-lg text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                      >
+                        {deletingScheduleId === sch.id ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>{deletingScheduleId === sch.id ? 'Menghapus...' : 'Hapus'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-4 space-y-3 bg-slate-50/60">
+                    {groupedSessions.map((grp) => (
+                      <div
+                        key={grp.session}
+                        className="bg-white rounded-xl border border-indigo-200 overflow-hidden shadow-xs"
+                      >
+                        <div className="px-4 py-2 bg-indigo-50 border-b border-indigo-100 flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2.5 py-0.5 rounded-md bg-indigo-600 text-white font-extrabold text-[11px]">
+                              Sesi {grp.session}
+                            </span>
+                            <span className="text-xs font-bold text-indigo-950">
+                              Pukul {grp.start_time} – {grp.end_time} WIB
+                            </span>
+                          </div>
+                          <span className="text-[11px] font-semibold text-indigo-700">
+                            {grp.items.length} Kelas / Ruang
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-slate-50/80 text-slate-500 uppercase border-b border-slate-100">
+                              <tr>
+                                <th className="px-4 py-2 w-12 text-center">No</th>
+                                <th className="px-4 py-2">Mata Pelajaran</th>
+                                <th className="px-4 py-2">Kelas</th>
+                                <th className="px-4 py-2">Ruang</th>
+                                <th className="px-4 py-2">Pengawas</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {grp.items.map((sl, idx) => (
+                                <tr key={idx} className="hover:bg-slate-50">
+                                  <td className="px-4 py-2 text-center text-slate-400 font-bold">{idx + 1}</td>
+                                  <td className="px-4 py-2 font-semibold text-slate-800">{sl.subject}</td>
+                                  <td className="px-4 py-2 font-bold text-slate-900">{sl.class_name}</td>
+                                  <td className="px-4 py-2 font-semibold text-indigo-700">{sl.room || '-'}</td>
+                                  <td className="px-4 py-2 text-slate-700">{sl.proctor_name || '-'}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-600 uppercase border-b">
-                      <tr>
-                        <th className="px-4 py-2">Sesi & Waktu</th>
-                        <th className="px-4 py-2">Mata Pelajaran</th>
-                        <th className="px-4 py-2">Kelas</th>
-                        <th className="px-4 py-2">Ruang</th>
-                        <th className="px-4 py-2">Pengawas</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {(sch.slots || []).map((sl, i, arr) => {
-                        const prev = arr[i - 1];
-                        const isSameSession =
-                          prev &&
-                          Number(prev.session) === Number(sl.session) &&
-                          prev.start_time === sl.start_time &&
-                          prev.end_time === sl.end_time;
-
-                        return (
-                          <tr key={i} className={isSameSession ? 'bg-slate-50/40' : ''}>
-                            <td className="px-4 py-2.5 font-bold text-indigo-700">
-                              {isSameSession ? (
-                                <span className="text-slate-400 font-normal pl-3">↳ Sub-sesi</span>
-                              ) : (
-                                `Sesi ${sl.session || i + 1} (${sl.start_time} - ${sl.end_time})`
-                              )}
-                            </td>
-                            <td className="px-4 py-2.5 font-semibold">{sl.subject}</td>
-                            <td className="px-4 py-2.5 font-bold">{sl.class_name}</td>
-                            <td className="px-4 py-2.5">{sl.room || '-'}</td>
-                            <td className="px-4 py-2.5">{sl.proctor_name || '-'}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
