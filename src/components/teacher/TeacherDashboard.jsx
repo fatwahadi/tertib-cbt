@@ -1774,6 +1774,17 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
             </div>
           </div>
 
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={handlePrintProctorSchedulePDF}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm transition"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Cetak PDF Jadwal Mengawas</span>
+            </button>
+          </div>
+
           {myProctorSchedules.map((sch) => (
             <div key={sch.id} className="bg-white rounded-2xl border border-amber-300 shadow-sm overflow-hidden">
               <div className="bg-indigo-950 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
