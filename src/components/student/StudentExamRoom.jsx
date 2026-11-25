@@ -7,6 +7,7 @@ import { supabase } from '../../lib/supabase';
 import { calculateAutoQuestionScore } from '../../utils/examHelpers';
 import StudentQuestionAudioPlayer from '../common/StudentQuestionAudioPlayer';
 import LineMatchingCanvas from './LineMatchingCanvas';
+import MathText from '../common/MathText';
 
 export default function StudentExamRoom({ exam, student, onFinish, showToast }) {
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -579,9 +580,9 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
                   />
                 </div>
               )}
-              <p className="text-base sm:text-lg font-medium text-slate-800 leading-relaxed whitespace-pre-line">
-                {currentQuestion.question}
-              </p>
+              <div className="text-base sm:text-lg font-medium text-slate-800 leading-relaxed">
+                <MathText text={currentQuestion.question} />
+              </div>
               <div className="space-y-2.5 pt-2">
                 {['A', 'B', 'C', 'D'].map((opt) => {
                   const selected = answers[currentQuestion.id] === opt;
@@ -603,7 +604,9 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
                       >
                         {opt}
                       </span>
-                      <span className="text-sm sm:text-base pt-0.5">{currentQuestion.options?.[opt]}</span>
+                      <span className="text-sm sm:text-base pt-0.5">
+                        <MathText text={currentQuestion.options?.[opt]} />
+                      </span>
                     </button>
                   );
                 })}
@@ -665,7 +668,9 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
                                 className="max-h-40 rounded-lg border border-slate-200 object-contain"
                               />
                             )}
-                            <div>{bsQ.question}</div>
+                            <div>
+                              <MathText text={bsQ.question} />
+                            </div>
                           </td>
                           <td className="py-3 px-2 text-center border-r border-slate-200">
                             <button
@@ -717,7 +722,9 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
                 : {};
             return (
               <>
-                <p className="text-base sm:text-lg font-medium text-slate-800">{currentQuestion.question}</p>
+                <div className="text-base sm:text-lg font-medium text-slate-800">
+                  <MathText text={currentQuestion.question} />
+                </div>
                 <div className="pt-2 overflow-hidden rounded-2xl border-2 border-slate-200">
                   <table className="w-full text-left border-collapse">
                     <thead>
@@ -732,7 +739,9 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
                       {currentQuestion.statements.map((st, sIdx) => (
                         <tr key={sIdx}>
                           <td className="py-3 px-3 text-center font-bold text-slate-500 border-r border-slate-200">{sIdx + 1}</td>
-                          <td className="py-3 px-4 font-medium text-slate-800 border-r border-slate-200">{st.text}</td>
+                          <td className="py-3 px-4 font-medium text-slate-800 border-r border-slate-200">
+                            <MathText text={st.text} />
+                          </td>
                           <td className="py-3 px-2 text-center border-r border-slate-200">
                             <button
                               type="button"
@@ -802,9 +811,9 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
                   />
                 </div>
               )}
-              <p className="text-base sm:text-lg font-medium text-slate-800 leading-relaxed whitespace-pre-line">
-                {currentQuestion.question}
-              </p>
+              <div className="text-base sm:text-lg font-medium text-slate-800 leading-relaxed">
+                <MathText text={currentQuestion.question} />
+              </div>
               <LineMatchingCanvas
                 question={currentQuestion}
                 leftAnswerPool={
@@ -841,9 +850,9 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
                   />
                 </div>
               )}
-              <p className="text-base sm:text-lg font-medium text-slate-800 leading-relaxed whitespace-pre-line">
-                {currentQuestion.question}
-              </p>
+              <div className="text-base sm:text-lg font-medium text-slate-800 leading-relaxed">
+                <MathText text={currentQuestion.question} />
+              </div>
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-500">
                   Ketik jawaban esai Anda di bawah ini (Paste dinonaktifkan):
