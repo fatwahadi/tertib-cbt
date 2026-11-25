@@ -9,6 +9,7 @@ import { supabase } from '../../lib/supabase';
 import { generateToken, calculateAutoQuestionScore } from '../../utils/examHelpers';
 import { compressQuestionImage, readQuestionAudioFile } from '../../utils/mediaUpload';
 import TabButton from '../common/TabButton';
+import MathText from '../common/MathText';
 import CloneExamModal from '../shared/CloneExamModal';
 import LiveMonitoringPanel from '../shared/LiveMonitoringPanel';
 import BeritaAcaraAttendancePanel from '../shared/BeritaAcaraAttendancePanel';
@@ -86,6 +87,34 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     } finally {
       setUploadingMediaQId(null);
     }
+  };
+
+  // Tangkap Ctrl+V gambar hasil screenshot langsung dari clipboard pada textarea soal
+  const handleQuestionPaste = async (e, qId) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type && items[i].type.startsWith('image/')) {
+        e.preventDefault();
+        const file = items[i].getAsFile();
+        if (file) {
+          await handleImageUpload(qId, file);
+        }
+        return;
+      }
+    }
+  };
+
+  // Sisipkan snippet rumus matematika cepat ke pertanyaan soal
+  const insertMathSnippet = (qId, snippet) => {
+    setQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== qId) return q;
+        const spacer = q.question && !q.question.endsWith(' ') && !q.question.endsWith('\n') ? ' ' : '';
+        return { ...q, question: `${q.question || ''}${spacer}${snippet}` };
+      })
+    );
   };
 
   const handleAudioUpload = async (qId, file) => {
@@ -180,17 +209,17 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     const sampleRows = [
       {
         tipe_soal: 'PG',
-        pertanyaan: 'Ibukota negara Indonesia yang baru adalah...',
-        opsi_a: 'Jakarta',
-        opsi_b: 'Nusantara',
-        opsi_c: 'Bandung',
-        opsi_d: 'Surabaya',
+        pertanyaan: 'Hasil dari $\\frac{1}{2} + \\frac{1}{4}$ adalah...',
+        opsi_a: '$\\frac{2}{6}$',
+        opsi_b: '$\\frac{3}{4}$',
+        opsi_c: '$\\frac{1}{3}$',
+        opsi_d: '$1$',
         kunci_jawaban: 'B',
         bobot_poin: 10,
       },
       {
         tipe_soal: 'BS',
-        pertanyaan: 'Matahari terbit dari sebelah timur.',
+        pertanyaan: 'Nilai dari $\\sqrt{16} + 2^3$ adalah $12$.',
         opsi_a: '',
         opsi_b: '',
         opsi_c: '',
@@ -794,19 +823,8 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
   };
 
   const handlePrintProctorSchedulePDF = () => {
-    const myProctorDays = schedules
-      .map((sch) => {
-        const mySlots = (sch.slots || []).filter(
-          (sl) =>
-            String(sl.proctor_name || '').trim().toLowerCase() ===
-            String(currentUser.name || '').trim().toLowerCase()
-        );
-        return { ...sch, mySlots };
-      })
-      .filter((sch) => sch.mySlots.length > 0);
-
-    if (myProctorDays.length === 0) {
-      showToast('Anda belum memiliki jadwal mengawas untuk dicetak.', 'error');
+    if (!myProctorSchedules || myProctorSchedules.length === 0) {
+      showToast('Tidak ada jadwal mengawas pada filter saat ini untuk dicetak.', 'error');
       return;
     }
 
@@ -818,21 +836,9 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
 
     const logoUrl = `${window.location.origin}/logo.png`;
 
-    const formatIndoDate = (dateStr) => {
-      if (!dateStr) return '-';
-      const d = new Date(`${dateStr}T00:00:00`);
-      if (Number.isNaN(d.getTime())) return dateStr;
-      return d.toLocaleDateString('id-ID', {
-        weekday: 'long',
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-      });
-    };
-
-    const daysHtml = myProctorDays
+    const daysHtml = myProctorSchedules
       .map((sch) => {
-        const rowsHtml = sch.mySlots
+        const rowsHtml = (sch.mySlots || [])
           .map(
             (sl, idx) => `
             <tr>
@@ -859,7 +865,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
           <div class="day-card">
             <div class="day-header">
               <span>📅 ${formatIndoDate(sch.exam_date)}</span>
-              <span class="day-count">${sch.mySlots.length} Tugas Mengawas</span>
+              <span class="day-count">${sch.mySlots?.length || 0} Sesi Mengawas</span>
             </div>
             <table>
               <thead>
@@ -869,7 +875,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                   <th style="width:135px;">Waktu Ujian</th>
                   <th>Mata Pelajaran</th>
                   <th style="width:105px;">Kelas</th>
-                  <th style="width:115px;">Ruang Ujian</th>
+                  <th style="width:115px;">Ruang Tugas</th>
                 </tr>
               </thead>
               <tbody>${rowsHtml}</tbody>
@@ -1156,7 +1162,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                 <span>Import Soal Cepat via Excel (.xlsx)</span>
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Mendukung tipe soal <b>PG</b>, <b>BS</b> (Benar/Salah), <b>MENJODOHKAN</b> (Kiri = Kanan | ...), dan <b>ESAI</b>.
+                Mendukung tipe soal <b>PG</b>, <b>BS</b>, <b>MENJODOHKAN</b>, <b>ESAI</b>, serta rumus matematika format LaTeX <code>$...$</code>.
               </p>
             </div>
             <div className="flex flex-wrap gap-2 shrink-0">
@@ -1230,6 +1236,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
             {questions.map((q, idx) => {
               const isUploadingImg = uploadingMediaQId?.id === q.id && uploadingMediaQId?.type === 'image';
               const isUploadingAud = uploadingMediaQId?.id === q.id && uploadingMediaQId?.type === 'audio';
+              const hasMathNotation = String(q.question || '').includes('$');
 
               return (
                 <div key={q.id} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
@@ -1277,14 +1284,55 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                     </div>
                   </div>
 
+                  {/* Toolbar Sisip Rumus Cepat & Info Paste Gambar */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[11px] font-bold text-slate-500 mr-1">Sisip Rumus:</span>
+                      {[
+                        { label: 'Pecahan', code: '$\\frac{a}{b}$' },
+                        { label: 'Pangkat', code: '$x^{2}$' },
+                        { label: 'Akar', code: '$\\sqrt{x}$' },
+                        { label: 'Akar Pangkat n', code: '$\\sqrt[3]{x}$' },
+                        { label: '×', code: '$\\times$' },
+                        { label: '÷', code: '$\\div$' },
+                        { label: '≤', code: '$\\leq$' },
+                        { label: '≥', code: '$\\geq$' },
+                        { label: 'π', code: '$\\pi$' },
+                      ].map((btn) => (
+                        <button
+                          key={btn.label}
+                          type="button"
+                          onClick={() => insertMathSnippet(q.id, btn.code)}
+                          className="px-2 py-0.5 bg-white hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-300 rounded text-[11px] font-semibold transition"
+                        >
+                          {btn.label}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-[10px] text-indigo-600 font-semibold">
+                      Tip: Tekan Ctrl+V di kotak soal untuk langsung menempel screenshot gambar
+                    </span>
+                  </div>
+
                   <textarea
                     rows="2"
                     required
                     value={q.question}
                     onChange={(e) => updateQuestion(q.id, 'question', e.target.value)}
-                    placeholder="Tuliskan pertanyaan soal di sini..."
+                    onPaste={(e) => handleQuestionPaste(e, q.id)}
+                    placeholder="Tuliskan pertanyaan soal di sini (gunakan $...$ untuk rumus matematika, atau Ctrl+V untuk paste gambar)..."
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
                   />
+
+                  {/* Live Preview Rumus KaTeX */}
+                  {hasMathNotation && (
+                    <div className="bg-indigo-50/70 border border-indigo-200 px-3.5 py-2 rounded-xl text-sm text-slate-800">
+                      <span className="text-[10px] font-extrabold uppercase text-indigo-700 block mb-0.5">
+                        Pratinjau Tampilan Rumus:
+                      </span>
+                      <MathText text={q.question} />
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-3">
                     <label
@@ -1391,30 +1439,40 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
 
                   {q.type === 'PG' && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                      {['A', 'B', 'C', 'D'].map((opt) => (
-                        <div key={opt} className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => updateQuestion(q.id, 'correctAnswer', opt)}
-                            className={`w-8 h-8 rounded-lg font-bold text-xs shrink-0 border transition ${
-                              q.correctAnswer === opt
-                                ? 'bg-emerald-600 text-white border-emerald-600'
-                                : 'bg-slate-50 text-slate-600 border-slate-300'
-                            }`}
-                            title="Klik untuk jadikan kunci jawaban"
-                          >
-                            {opt}
-                          </button>
-                          <input
-                            type="text"
-                            required
-                            value={q.options?.[opt] || ''}
-                            onChange={(e) => updateOption(q.id, opt, e.target.value)}
-                            placeholder={`Pilihan ${opt}`}
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
-                          />
-                        </div>
-                      ))}
+                      {['A', 'B', 'C', 'D'].map((opt) => {
+                        const optVal = q.options?.[opt] || '';
+                        return (
+                          <div key={opt} className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => updateQuestion(q.id, 'correctAnswer', opt)}
+                                className={`w-8 h-8 rounded-lg font-bold text-xs shrink-0 border transition ${
+                                  q.correctAnswer === opt
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : 'bg-slate-50 text-slate-600 border-slate-300'
+                                }`}
+                                title="Klik untuk jadikan kunci jawaban"
+                              >
+                                {opt}
+                              </button>
+                              <input
+                                type="text"
+                                required
+                                value={optVal}
+                                onChange={(e) => updateOption(q.id, opt, e.target.value)}
+                                placeholder={`Pilihan ${opt} (dukung $...$)`}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                              />
+                            </div>
+                            {optVal.includes('$') && (
+                              <div className="pl-10 text-xs text-indigo-900 bg-indigo-50/50 px-2 py-1 rounded-lg border border-indigo-100">
+                                <MathText text={optVal} />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -2103,7 +2161,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                   <div key={q.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2.5">
                     <div className="flex justify-between items-start gap-2">
                       <p className="text-xs font-bold text-slate-800">
-                        Soal Esai #{i + 1}: {q.question}
+                        Soal Esai #{i + 1}: <MathText text={q.question} />
                       </p>
                       <span className="px-2 py-0.5 bg-indigo-100 text-indigo-800 rounded text-[11px] font-bold shrink-0">
                         Maks: {q.points} Poin
