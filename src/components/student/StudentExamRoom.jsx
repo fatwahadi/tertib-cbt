@@ -200,29 +200,42 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
       if (document.fullscreenElement) await document.exitFullscreen();
     } catch (e) {}
 
-    let autoEarned = 0;
-    let totalMaxPoints = 0;
-    let hasEssay = false;
+    // Sistem Penilaian Skala 100 Otomatis
+    const questionsList = exam.questions || [];
+    const essayQuestions = questionsList.filter((q) => q.type === 'ESAI');
+    const autoQuestions = questionsList.filter((q) => q.type !== 'ESAI');
+    const hasEssay = essayQuestions.length > 0;
 
-    exam.questions.forEach((q) => {
+    // Total poin esai sesuai setting guru (maks 100)
+    const totalEssayMaxPoints = Math.min(
+      100,
+      essayQuestions.reduce((sum, q) => sum + (Number(q.points) || 0), 0)
+    );
+    // Sisa kuota nilai untuk soal otomatis (PG/BS/Menjodohkan): jika tanpa esai = 100
+    const autoTargetQuota = autoQuestions.length > 0 ? Math.max(0, 100 - totalEssayMaxPoints) : 0;
+
+    let rawAutoEarned = 0;
+    let rawAutoMax = 0;
+
+    autoQuestions.forEach((q) => {
       const pts = Number(q.points) || 10;
-      totalMaxPoints += pts;
-      if (q.type === 'ESAI') {
-        hasEssay = true;
-      } else {
-        autoEarned += calculateAutoQuestionScore(q, answersRef.current[q.id]);
-      }
+      rawAutoMax += pts;
+      rawAutoEarned += calculateAutoQuestionScore(q, answersRef.current[q.id]);
     });
 
-    const initialPercentage = totalMaxPoints > 0 ? Math.round((autoEarned / totalMaxPoints) * 100) : 0;
+    // Kalibrasi skor otomatis ke skala kuota (0 - autoTargetQuota)
+    const scaledAutoScore =
+      rawAutoMax > 0 ? Math.min(autoTargetQuota, (rawAutoEarned / rawAutoMax) * autoTargetQuota) : 0;
+    const roundedAutoScore = Math.round(scaledAutoScore * 100) / 100;
+    const initialScore = Math.min(100, Math.round(scaledAutoScore));
 
     const payload = {
       exam_id: exam.id,
       student_id: student.id,
       answers: answersRef.current,
-      pg_score: Number(autoEarned.toFixed(2)),
+      pg_score: roundedAutoScore,
       essay_score: 0,
-      total_score: initialPercentage,
+      total_score: initialScore,
       is_essay_graded: !hasEssay,
       status: forcedReason ? 'terminated' : 'completed',
       termination_reason: forcedReason,
@@ -409,7 +422,7 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
               <p className="text-4xl font-extrabold text-indigo-700 mt-1">{finalReport.total_score}</p>
               {finalReport.hasEssay && (
                 <p className="text-[11px] text-amber-700 font-semibold mt-1">
-                  *Soal esai akan diperiksa manual oleh Guru.
+                  *Soal esai akan diperiksa manual oleh Guru (Total Maksimal 100).
                 </p>
               )}
             </div>
