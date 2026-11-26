@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import {
   PlusCircle, BookOpen, Activity, Award, FileText, Edit3, RefreshCw,
   FileSpreadsheet, Download, Upload, Volume2, Image as ImageIcon,
-  Plus, Trash2, Copy, CheckSquare, CheckCircle2, XCircle, Printer, Calendar, ShieldCheck
+  Plus, Trash2, Copy, CheckSquare, CheckCircle2, XCircle, Printer, Calendar, ShieldCheck,
+  Calculator, AlertCircle
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { generateToken, calculateAutoQuestionScore } from '../../utils/examHelpers';
@@ -13,6 +14,46 @@ import MathText from '../common/MathText';
 import CloneExamModal from '../shared/CloneExamModal';
 import LiveMonitoringPanel from '../shared/LiveMonitoringPanel';
 import BeritaAcaraAttendancePanel from '../shared/BeritaAcaraAttendancePanel';
+
+/**
+ * Menghitung distribusi bobot tiap soal agar total seluruh paket soal SELALU pas = 100.
+ * - Soal ESAI menggunakan poin yang ditentukan guru.
+ * - Soal non-ESAI (PG, BS, MENJODOHKAN) otomatis membagi rata sisa kuota (100 - totalEsai).
+ */
+function normalizeQuestionsTo100(questionList) {
+  if (!Array.isArray(questionList) || questionList.length === 0) return [];
+
+  const essayQuestions = questionList.filter((q) => q.type === 'ESAI');
+  const autoQuestions = questionList.filter((q) => q.type !== 'ESAI');
+
+  const totalEssayPoints = essayQuestions.reduce((sum, q) => sum + (Number(q.points) || 0), 0);
+  const remainingForAuto = Math.max(0, 100 - totalEssayPoints);
+
+  if (autoQuestions.length === 0) {
+    return questionList.map((q) => ({
+      ...q,
+      points: Number(q.points) || 0,
+    }));
+  }
+
+  // Bagi rata sisa poin ke soal non-esai dengan presisi 2 desimal agar jumlahnya tepat remainingForAuto
+  const totalAutoCents = Math.round(remainingForAuto * 100);
+  const baseCents = Math.floor(totalAutoCents / autoQuestions.length);
+  const remainderCents = totalAutoCents % autoQuestions.length;
+
+  let autoIdx = 0;
+  return questionList.map((q) => {
+    if (q.type === 'ESAI') {
+      return { ...q, points: Number(q.points) || 0 };
+    }
+    const ptsCents = baseCents + (autoIdx < remainderCents ? 1 : 0);
+    autoIdx += 1;
+    return {
+      ...q,
+      points: Number((ptsCents / 100).toFixed(2)),
+    };
+  });
+}
 
 export default function TeacherDashboard({ currentUser, exams, submissions, users, schedules = [], refreshData, showToast }) {
   const [tab, setTab] = useState('create'); // create | my_exams | all_schedules | proctor_schedules | live | grades | berita_acara
@@ -51,7 +92,45 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
   const [reportClassFilter, setReportClassFilter] = useState('');
   const [reportStudentId, setReportStudentId] = useState('');
 
+  // Ringkasan Real-Time Batas Nilai 100
+  const scoreSummary = useMemo(() => {
+    const essayQs = questions.filter((q) => q.type === 'ESAI');
+    const autoQs = questions.filter((q) => q.type !== 'ESAI');
+    const totalEssayPoints = Number(
+      essayQs.reduce((sum, q) => sum + (Number(q.points) || 0), 0).toFixed(2)
+    );
+    const remainingForAuto = Number(Math.max(0, 100 - totalEssayPoints).toFixed(2));
+    const avgAutoPoint =
+      autoQs.length > 0 ? Number((remainingForAuto / autoQs.length).toFixed(2)) : 0;
+
+    // Validasi batas
+    const isEssayOver100 = totalEssayPoints > 100;
+    const isNoRoomForAuto = autoQs.length > 0 && totalEssayPoints >= 100;
+    const isEssayOnlyNot100 = autoQs.length === 0 && essayQs.length > 0 && totalEssayPoints !== 100;
+
+    return {
+      hasEssay: essayQs.length > 0,
+      essayCount: essayQs.length,
+      autoCount: autoQs.length,
+      totalEssayPoints,
+      remainingForAuto,
+      avgAutoPoint,
+      isEssayOver100,
+      isNoRoomForAuto,
+      isEssayOnlyNot100,
+      isValid: !isEssayOver100 && !isNoRoomForAuto,
+    };
+  }, [questions]);
+
   const addQuestion = (type) => {
+    const currentEssayTotal = questions
+      .filter((q) => q.type === 'ESAI')
+      .reduce((sum, q) => sum + (Number(q.points) || 0), 0);
+
+    // Jika guru menambah soal Esai baru, otomatis sarankan poin sesuai sisa kuota (maks 20) agar tidak tembus 100
+    const suggestedEssayPoints =
+      type === 'ESAI' ? Math.max(5, Math.min(20, Math.max(0, 100 - currentEssayTotal))) : 0;
+
     const newQ = {
       id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       type,
@@ -59,7 +138,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
       image: null,
       audio: null,
       audioMaxPlays: 0,
-      points: type === 'ESAI' ? 20 : 10,
+      points: suggestedEssayPoints,
       options: type === 'PG' ? { A: '', B: '', C: '', D: '' } : null,
       correctAnswer: type === 'PG' ? 'A' : type === 'BS' ? 'BENAR' : null,
       statements: null,
@@ -72,7 +151,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
             ]
           : null,
     };
-    setQuestions([...questions, newQ]);
+    setQuestions((prev) => normalizeQuestionsTo100([...prev, newQ]));
   };
 
   const handleImageUpload = async (qId, file) => {
@@ -89,7 +168,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     }
   };
 
-  // Tangkap Ctrl+V gambar hasil screenshot langsung dari clipboard pada textarea soal
   const handleQuestionPaste = async (e, qId) => {
     const items = e.clipboardData?.items;
     if (!items) return;
@@ -106,7 +184,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     }
   };
 
-  // Sisipkan snippet rumus matematika cepat ke pertanyaan soal
   const insertMathSnippet = (qId, snippet) => {
     setQuestions((prev) =>
       prev.map((q) => {
@@ -132,7 +209,14 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
   };
 
   const updateQuestion = (id, field, value) => {
-    setQuestions(questions.map((q) => (q.id === id ? { ...q, [field]: value } : q)));
+    setQuestions((prev) => {
+      const updated = prev.map((q) => (q.id === id ? { ...q, [field]: value } : q));
+      // Jika guru mengubah poin pada soal ESAI, otomatis hitung ulang jatah poin soal non-Esai agar total tetap 100
+      if (field === 'points') {
+        return normalizeQuestionsTo100(updated);
+      }
+      return updated;
+    });
   };
 
   const updateOption = (id, optKey, value) => {
@@ -202,7 +286,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
   };
 
   const removeQuestion = (id) => {
-    setQuestions(questions.filter((q) => q.id !== id));
+    setQuestions((prev) => normalizeQuestionsTo100(prev.filter((q) => q.id !== id)));
   };
 
   const downloadQuestionTemplate = () => {
@@ -215,7 +299,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         opsi_c: '$\\frac{1}{3}$',
         opsi_d: '$1$',
         kunci_jawaban: 'B',
-        bobot_poin: 10,
+        bobot_poin: '',
       },
       {
         tipe_soal: 'BS',
@@ -225,7 +309,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         opsi_c: '',
         opsi_d: '',
         kunci_jawaban: 'BENAR',
-        bobot_poin: 10,
+        bobot_poin: '',
       },
       {
         tipe_soal: 'MENJODOHKAN',
@@ -235,7 +319,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         opsi_c: '',
         opsi_d: '',
         kunci_jawaban: '',
-        bobot_poin: 15,
+        bobot_poin: '',
       },
       {
         tipe_soal: 'ESAI',
@@ -311,7 +395,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
               image: null,
               audio: null,
               audioMaxPlays: 0,
-              points: Number(row.bobot_poin) || (type === 'ESAI' ? 20 : 10),
+              points: type === 'ESAI' ? Number(row.bobot_poin) || 20 : 0,
               options:
                 type === 'PG'
                   ? {
@@ -339,8 +423,8 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
           return;
         }
 
-        setQuestions((prev) => [...prev, ...imported]);
-        showToast(`Berhasil menambahkan ${imported.length} soal dari Excel!`);
+        setQuestions((prev) => normalizeQuestionsTo100([...prev, ...imported]));
+        showToast(`Berhasil menambahkan ${imported.length} soal dari Excel (bobot otomatis disesuaikan ke 100)!`);
       } catch (err) {
         showToast('Gagal membaca file Excel soal.', 'error');
       } finally {
@@ -376,7 +460,8 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
       duration_minutes: ex.duration_minutes || 60,
       token: ex.token || generateToken(),
     });
-    setQuestions(Array.isArray(ex.questions) ? JSON.parse(JSON.stringify(ex.questions)) : []);
+    const cloned = Array.isArray(ex.questions) ? JSON.parse(JSON.stringify(ex.questions)) : [];
+    setQuestions(normalizeQuestionsTo100(cloned));
     setTab('create');
     showToast(`Mode Edit aktif untuk ujian "${ex.title}".`);
   };
@@ -388,6 +473,32 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
       return;
     }
 
+    if (scoreSummary.isEssayOver100) {
+      showToast(
+        `Total poin Esai (${scoreSummary.totalEssayPoints}) melebihi batas maksimal 100! Kurangi bobot esai terlebih dahulu.`,
+        'error'
+      );
+      return;
+    }
+
+    if (scoreSummary.isNoRoomForAuto) {
+      showToast(
+        `Total poin Esai sudah mencapai ${scoreSummary.totalEssayPoints}, sehingga sisa nilai untuk ${scoreSummary.autoCount} soal objektif menjadi 0! Kurangi bobot Esai agar total seluruhnya tetap 100.`,
+        'error'
+      );
+      return;
+    }
+
+    if (scoreSummary.isEssayOnlyNot100) {
+      showToast(
+        `Karena seluruh soal adalah Esai, pastikan total poin seluruh soal Esai tepat 100 (saat ini: ${scoreSummary.totalEssayPoints}).`,
+        'error'
+      );
+      return;
+    }
+
+    const finalNormalizedQuestions = normalizeQuestionsTo100(questions);
+
     setSavingExam(true);
     try {
       const payload = {
@@ -397,7 +508,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         duration_minutes: Number(examMeta.duration_minutes) || 60,
         token: examMeta.token.trim().toUpperCase(),
         teacher_id: currentUser.id,
-        questions,
+        questions: finalNormalizedQuestions,
       };
 
       let error = null;
@@ -468,14 +579,12 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     return Boolean(proctor && myName && (proctor === myName || proctor.includes(myName) || myName.includes(proctor)));
   };
 
-  // 1. Jadwal Seluruh Ujian (tanpa filter guru)
   const filteredAllSchedules = schedules.filter((sch) => {
     if (allSchedDateFilter !== 'ALL' && sch.exam_date !== allSchedDateFilter) return false;
     if (allSchedDayFilter !== 'ALL' && getDayName(sch.exam_date) !== allSchedDayFilter) return false;
     return true;
   });
 
-  // 2. Jadwal Mengawas Saya (otomatis difilter hanya untuk guru yang login)
   const myProctorSchedules = schedules
     .map((sch) => ({
       ...sch,
@@ -535,14 +644,13 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
 
     setSavingEssay(true);
     try {
+      const normalizedQs = normalizeQuestionsTo100(exam.questions);
       let totalEssayEarned = 0;
-      let totalMaxPoints = 0;
       let totalAutoEarned = 0;
       const normalizedDetail = {};
 
-      exam.questions.forEach((q) => {
-        const pts = Number(q.points) || 10;
-        totalMaxPoints += pts;
+      normalizedQs.forEach((q) => {
+        const pts = Number(q.points) || 0;
 
         if (q.type === 'ESAI') {
           const rawVal = Number(essayScoresInput[q.id]);
@@ -554,16 +662,16 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         }
       });
 
-      const finalPercentage =
-        totalMaxPoints > 0 ? Math.round(((totalAutoEarned + totalEssayEarned) / totalMaxPoints) * 100) : 0;
+      // Mentok maksimal di angka 100
+      const finalScore = Math.min(100, Math.round(totalAutoEarned + totalEssayEarned));
 
       const { error } = await supabase
         .from('submissions')
         .update({
-          pg_score: Number(totalAutoEarned.toFixed(2)),
-          essay_score: Number(totalEssayEarned.toFixed(2)),
+          pg_score: Number(Math.min(100, totalAutoEarned).toFixed(2)),
+          essay_score: Number(Math.min(100, totalEssayEarned).toFixed(2)),
           essay_detail: normalizedDetail,
-          total_score: finalPercentage,
+          total_score: finalScore,
           is_essay_graded: true,
         })
         .eq('id', sub.id);
@@ -573,7 +681,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         return;
       }
 
-      showToast(`Nilai akhir berhasil diperbarui menjadi ${finalPercentage}!`);
+      showToast(`Nilai akhir berhasil diperbarui menjadi ${finalScore} (Skala Maksimal 100)!`);
       setGradingSubmission(null);
       if (refreshData) await refreshData();
     } catch (err) {
@@ -1233,14 +1341,99 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
               </div>
             </div>
 
+            {/* INDIKATOR KALKULATOR BATAS NILAI MAKSIMAL 100 */}
+            {questions.length > 0 && (
+              <div
+                className={`p-4 rounded-2xl border-2 transition ${
+                  !scoreSummary.isValid || scoreSummary.isEssayOnlyNot100
+                    ? 'bg-rose-50 border-rose-300 text-rose-950'
+                    : scoreSummary.hasEssay
+                    ? 'bg-amber-50/90 border-amber-300 text-amber-950'
+                    : 'bg-emerald-50/90 border-emerald-300 text-emerald-950'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-extrabold text-xs sm:text-sm">
+                    {!scoreSummary.isValid || scoreSummary.isEssayOnlyNot100 ? (
+                      <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                    ) : (
+                      <Calculator className="w-5 h-5 text-indigo-600 shrink-0" />
+                    )}
+                    <span>Sistem Pembatasan Nilai Otomatis (Skala Maksimal: 100)</span>
+                  </div>
+                  <span className="px-3 py-1 rounded-full text-xs font-extrabold bg-white border border-slate-200 shadow-xs">
+                    Total Nilai Paket: {scoreSummary.isEssayOver100 ? `${scoreSummary.totalEssayPoints} (Melebihi 100!)` : scoreSummary.autoCount === 0 ? `${scoreSummary.totalEssayPoints} / 100` : '100 / 100'}
+                  </span>
+                </div>
+
+                {!scoreSummary.hasEssay ? (
+                  <p className="text-xs mt-1.5 leading-relaxed">
+                    Paket ini hanya berisi <b>{scoreSummary.autoCount} soal objektif</b> (PG / Benar-Salah / Menjodohkan).
+                    Sistem otomatis membagi rata nilai <b>100</b> ({scoreSummary.avgAutoPoint} poin/soal). Jika siswa menjawab tepat semua, nilai otomatis langsung <b>100</b>.
+                  </p>
+                ) : (
+                  <div className="mt-2 space-y-1.5 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                      <div className="bg-white/90 p-2.5 rounded-xl border border-amber-200">
+                        <span className="text-[11px] text-slate-500 block">Total Bobot Esai ({scoreSummary.essayCount} soal)</span>
+                        <b className="text-sm text-amber-800">{scoreSummary.totalEssayPoints} Poin</b>
+                      </div>
+                      <div className="bg-white/90 p-2.5 rounded-xl border border-indigo-200">
+                        <span className="text-[11px] text-slate-500 block">
+                          {scoreSummary.autoCount > 0
+                            ? `Jatah Soal Objektif (${scoreSummary.autoCount} soal)`
+                            : 'Sisa Kuota Poin Esai'}
+                        </span>
+                        <b className="text-sm text-indigo-700">
+                          {scoreSummary.autoCount > 0
+                            ? `${scoreSummary.remainingForAuto} Poin (~${scoreSummary.avgAutoPoint}/soal)`
+                            : `${Math.max(0, 100 - scoreSummary.totalEssayPoints)} Poin lagi`}
+                        </b>
+                      </div>
+                      <div className="bg-white/90 p-2.5 rounded-xl border border-emerald-200">
+                        <span className="text-[11px] text-slate-500 block">Batas Maksimal Total Esai</span>
+                        <b className="text-sm text-emerald-700">
+                          {scoreSummary.autoCount > 0 ? 'Maks. 99 Poin (Sisakan untuk Objektif)' : 'Tepat 100 Poin'}
+                        </b>
+                      </div>
+                    </div>
+
+                    {scoreSummary.isEssayOver100 && (
+                      <p className="font-bold text-rose-700 pt-1">
+                        ⚠️ Total poin Esai ({scoreSummary.totalEssayPoints}) melebihi batas maksimal 100! Kurangi sebesar{' '}
+                        <b>{Number((scoreSummary.totalEssayPoints - 100).toFixed(2))} poin</b> agar total tetap mentok di 100.
+                      </p>
+                    )}
+                    {scoreSummary.isNoRoomForAuto && !scoreSummary.isEssayOver100 && (
+                      <p className="font-bold text-rose-700 pt-1">
+                        ⚠️ Total poin Esai sudah 100, sehingga sisa nilai untuk soal PG/BS/Menjodohkan menjadi 0! Kurangi poin Esai agar soal objektif tetap mendapat porsi nilai.
+                      </p>
+                    )}
+                    {scoreSummary.isEssayOnlyNot100 && !scoreSummary.isEssayOver100 && (
+                      <p className="font-bold text-rose-700 pt-1">
+                        ℹ️ Karena seluruh soal adalah Esai, tambahkan <b>{Number((100 - scoreSummary.totalEssayPoints).toFixed(2))} poin</b> lagi pada soal Esai agar nilai maksimal pas 100.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {questions.map((q, idx) => {
               const isUploadingImg = uploadingMediaQId?.id === q.id && uploadingMediaQId?.type === 'image';
               const isUploadingAud = uploadingMediaQId?.id === q.id && uploadingMediaQId?.type === 'audio';
               const hasMathNotation = String(q.question || '').includes('$');
+              const maxAllowedForThisEssay =
+                q.type === 'ESAI'
+                  ? Math.max(
+                      0,
+                      Number((100 - (scoreSummary.totalEssayPoints - (Number(q.points) || 0))).toFixed(2))
+                    )
+                  : 100;
 
               return (
                 <div key={q.id} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="w-7 h-7 rounded-lg bg-slate-800 text-white text-xs font-bold flex items-center justify-center">
                         {idx + 1}
@@ -1266,14 +1459,29 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs text-slate-500">Bobot Poin:</span>
-                      <input
-                        type="number"
-                        min="1"
-                        value={q.points}
-                        onChange={(e) => updateQuestion(q.id, 'points', Number(e.target.value))}
-                        className="w-16 px-2 py-1 rounded-lg border border-slate-300 text-xs font-bold text-center"
-                      />
+                      {q.type === 'ESAI' ? (
+                        <>
+                          <span className="text-xs text-amber-800 font-semibold">
+                            Bobot Esai (Batas Maks: {maxAllowedForThisEssay}):
+                          </span>
+                          <input
+                            type="number"
+                            min="1"
+                            max="100"
+                            step="any"
+                            value={q.points}
+                            onChange={(e) => updateQuestion(q.id, 'points', Number(e.target.value))}
+                            className="w-20 px-2 py-1 rounded-lg border-2 border-amber-400 bg-amber-50 text-xs font-extrabold text-center text-amber-950"
+                          />
+                        </>
+                      ) : (
+                        <span
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs font-bold text-slate-600"
+                          title="Dihitung otomatis dari sisa kuota skala 100"
+                        >
+                          Bobot Otomatis: {q.points} Poin
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() => removeQuestion(q.id)}
@@ -1618,16 +1826,16 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
 
           <button
             type="submit"
-            disabled={savingExam}
-            className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white font-bold rounded-2xl shadow-lg shadow-indigo-200 transition inline-flex items-center justify-center gap-2"
+            disabled={savingExam || !scoreSummary.isValid || scoreSummary.isEssayOnlyNot100}
+            className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white font-bold rounded-2xl shadow-lg shadow-indigo-200 transition inline-flex items-center justify-center gap-2"
           >
             {savingExam && <RefreshCw className="w-5 h-5 animate-spin" />}
             <span>
               {savingExam
                 ? 'Menyimpan Paket Ujian...'
                 : editingExamId
-                ? 'Simpan Perubahan Paket Ujian'
-                : 'Simpan & Terbitkan Paket Ujian'}
+                ? 'Simpan Perubahan Paket Ujian (Skala 100)'
+                : 'Simpan & Terbitkan Paket Ujian (Skala 100)'}
             </span>
           </button>
         </form>
@@ -2179,6 +2387,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                         type="number"
                         min="0"
                         max={q.points}
+                        step="any"
                         value={essayScoresInput[q.id] ?? 0}
                         onChange={(e) => setEssayScoresInput({ ...essayScoresInput, [q.id]: e.target.value })}
                         className="w-20 px-2.5 py-1.5 rounded-xl border border-indigo-300 font-bold text-center text-sm"
