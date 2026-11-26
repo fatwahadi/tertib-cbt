@@ -3,7 +3,7 @@ import * as XLSX from 'xlsx';
 import {
   Users, Calendar, KeyRound, RotateCcw, Award, FileText, Activity,
   UserPlus, FileSpreadsheet, Download, Upload, Camera, Trash2,
-  Printer, RefreshCw, Copy, CreditCard, Edit3, Settings, Plus
+  Printer, RefreshCw, Copy, CreditCard, Edit3, Settings, Plus, UserCheck
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { compressPhotoFile } from '../../utils/mediaUpload';
@@ -15,7 +15,16 @@ import ExamCardModal from './ExamCardModal';
 
 const MASTER_SCHEDULE_STORAGE_KEY = 'cbt_admin_schedule_master_v1';
 
-export default function AdminDashboard({ users, exams, submissions, schedules = [], refreshData, showToast }) {
+export default function AdminDashboard({
+  currentUser,
+  users,
+  exams,
+  submissions,
+  schedules = [],
+  onImpersonateUser,
+  refreshData,
+  showToast,
+}) {
   const [tab, setTab] = useState('users'); // users | schedules | tokens | retakes | grades | live | berita_acara
 
   // State Kelola Akun
@@ -814,7 +823,6 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
 
     const blocksHtml = targetSchedules
       .map((sch) => {
-        // Kelompokkan slots berdasarkan Sesi & Jam agar tiap sesi tercetak sebagai blok kartu tersendiri
         const sessionMap = new Map();
         (sch.slots || []).forEach((sl, idx) => {
           const sessNum = Number(sl.session) || idx + 1;
@@ -1797,6 +1805,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
                 <tbody className="divide-y divide-slate-100">
                   {filteredUsers.map((u) => {
                     const isChecked = selectedUserIds.includes(u.id);
+                    const isSelf = currentUser?.id === u.id;
                     return (
                       <tr key={u.id} className={isChecked ? 'bg-rose-50/50' : 'hover:bg-slate-50'}>
                         <td className="px-4 py-3 text-center">
@@ -1859,6 +1868,17 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
                         <td className="px-4 py-3 text-xs font-bold">{u.class_name || '-'}</td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-1">
+                            {!isSelf && onImpersonateUser && (
+                              <button
+                                type="button"
+                                onClick={() => onImpersonateUser(u)}
+                                title={`Masuk sebagai ${u.name}`}
+                                className="px-2 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition"
+                              >
+                                <UserCheck className="w-3.5 h-3.5" />
+                                <span>Masuk</span>
+                              </button>
+                            )}
                             {u.role === 'siswa' && (
                               <button
                                 type="button"
@@ -1909,10 +1929,9 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         </div>
       )}
 
-      {/* TAB 2: JADWAL UJIAN (MASTER KELAS-RUANG + DEFAULT JAM + SUB-SESI + PDF TERPISAH PER SESI) */}
+      {/* TAB 2: JADWAL UJIAN */}
       {tab === 'schedules' && (
         <div className="space-y-6">
-          {/* PANEL PENGATURAN MASTER KELAS, RUANG UJIAN & JAM SESI DEFAULT */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="px-5 py-3.5 bg-indigo-50/70 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -1937,7 +1956,6 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
 
             {showMasterConfig && (
               <div className="p-5 grid grid-cols-1 lg:grid-cols-2 gap-6 bg-slate-50/50">
-                {/* Kolom Kiri: Master Kelas & Ruang Ujian */}
                 <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider">
@@ -2013,7 +2031,6 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
                   </div>
                 </div>
 
-                {/* Kolom Kanan: Template Jumlah Sesi & Jam Default */}
                 <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider">
@@ -2065,7 +2082,6 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
             )}
           </div>
 
-          {/* FORM INPUT / EDIT JADWAL PELAKSANAAN UJIAN */}
           <form onSubmit={handleSaveSchedule} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -2140,18 +2156,15 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
               </div>
             </div>
 
-            {/* Datalist pilihan kelas dari Master agar mudah dipilih atau diketik */}
             <datalist id="master-classes-datalist">
               {masterClassRooms.map((cr) => (
                 <option key={cr.class_name} value={cr.class_name} />
               ))}
             </datalist>
 
-            {/* Daftar Kartu Sesi Utama + Sub-Sesi Kelas Otomatis */}
             <div className="space-y-4">
               {sessionGroups.map((grp, sIdx) => (
                 <div key={sIdx} className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-3">
-                  {/* Header Sesi Utama */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <span className="px-3 py-1 rounded-lg bg-indigo-600 text-white font-extrabold text-xs">
@@ -2200,7 +2213,6 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
                     </div>
                   </div>
 
-                  {/* Daftar Sub-Sesi di Jam yang Sama */}
                   <div className="space-y-2">
                     {grp.items.map((item, itemIdx) => (
                       <div
@@ -2307,7 +2319,6 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
             </div>
           </form>
 
-          {/* DAFTAR JADWAL TERSIMPAN (TERPISAH RAPI PER KARTU SESI) */}
           <div className="space-y-4">
             {schedules.map((sch) => {
               const sessionMap = new Map();
@@ -2426,7 +2437,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         </div>
       )}
 
-      {/* TAB 3: TOKEN & PAKET SOAL (BENTUK TABEL + FILTER WAKTU DIUJIKAN + PRINT PDF) */}
+      {/* TAB 3: TOKEN & PAKET SOAL */}
       {tab === 'tokens' && (
         <div className="space-y-4">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
@@ -2593,7 +2604,7 @@ export default function AdminDashboard({ users, exams, submissions, schedules = 
         </div>
       )}
 
-      {/* TAB 4: IZIN ULANG UJIAN (DENGAN DROPDOWN MAPEL) */}
+      {/* TAB 4: IZIN ULANG UJIAN */}
       {tab === 'retakes' && (
         <div className="space-y-4">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 gap-3">
