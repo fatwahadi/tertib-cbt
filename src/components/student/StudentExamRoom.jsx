@@ -1,8 +1,3 @@
-
-
-
-Ikon JSX
-StudentExamRoom
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   WifiOff, ShieldAlert, CheckCircle2, RefreshCw, Cloud,
