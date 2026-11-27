@@ -1,8 +1,3 @@
-
-
-
-Ikon JSX
-TeacherDashboard
 import React, { useState, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import {
