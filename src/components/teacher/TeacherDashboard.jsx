@@ -1,3 +1,8 @@
+
+
+
+Ikon JSX
+TeacherDashboard
 import React, { useState, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import {
@@ -140,6 +145,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
       audioMaxPlays: 0,
       points: suggestedEssayPoints,
       options: type === 'PG' ? { A: '', B: '', C: '', D: '' } : null,
+      optionImages: type === 'PG' ? { A: null, B: null, C: null, D: null } : null,
       correctAnswer: type === 'PG' ? 'A' : type === 'BS' ? 'BENAR' : null,
       statements: null,
       pairs:
@@ -220,9 +226,55 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
   };
 
   const updateOption = (id, optKey, value) => {
-    setQuestions(
-      questions.map((q) => (q.id === id ? { ...q, options: { ...q.options, [optKey]: value } } : q))
+    setQuestions((prev) =>
+      prev.map((q) => (q.id === id ? { ...q, options: { ...q.options, [optKey]: value } } : q))
     );
+  };
+
+  const updateOptionImage = (id, optKey, imageData) => {
+    setQuestions((prev) =>
+      prev.map((q) =>
+        q.id === id
+          ? {
+              ...q,
+              optionImages: {
+                ...(q.optionImages || { A: null, B: null, C: null, D: null }),
+                [optKey]: imageData,
+              },
+            }
+          : q
+      )
+    );
+  };
+
+  const handleOptionImageUpload = async (qId, optKey, file) => {
+    if (!file) return;
+    setUploadingMediaQId({ id: qId, type: `opt_${optKey}` });
+    try {
+      const compressedBase64 = await compressQuestionImage(file, 450);
+      updateOptionImage(qId, optKey, compressedBase64);
+      showToast(`Gambar berhasil ditambahkan ke Opsi ${optKey}.`);
+    } catch (err) {
+      showToast(`Gagal memproses gambar untuk Opsi ${optKey}.`, 'error');
+    } finally {
+      setUploadingMediaQId(null);
+    }
+  };
+
+  const handleOptionPaste = async (e, qId, optKey) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type && items[i].type.startsWith('image/')) {
+        e.preventDefault();
+        const file = items[i].getAsFile();
+        if (file) {
+          await handleOptionImageUpload(qId, optKey, file);
+        }
+        return;
+      }
+    }
   };
 
   const addStatementRow = (qId) => {
@@ -405,6 +457,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                       D: String(row.opsi_d || ''),
                     }
                   : null,
+              optionImages: type === 'PG' ? { A: null, B: null, C: null, D: null } : null,
               correctAnswer:
                 type === 'PG'
                   ? ['A', 'B', 'C', 'D'].includes(rawKey)
@@ -1518,7 +1571,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                       ))}
                     </div>
                     <span className="text-[10px] text-indigo-600 font-semibold">
-                      Tip: Tekan Ctrl+V di kotak soal untuk langsung menempel screenshot gambar
+                      Tip: Tekan Ctrl+V di kotak soal atau opsi jawaban untuk menempel screenshot gambar
                     </span>
                   </div>
 
@@ -1646,11 +1699,18 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                   )}
 
                   {q.type === 'PG' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                       {['A', 'B', 'C', 'D'].map((opt) => {
                         const optVal = q.options?.[opt] || '';
+                        const optImg = q.optionImages?.[opt] || null;
+                        const isUploadingOptImg =
+                          uploadingMediaQId?.id === q.id && uploadingMediaQId?.type === `opt_${opt}`;
+
                         return (
-                          <div key={opt} className="space-y-1">
+                          <div
+                            key={opt}
+                            className="p-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-2"
+                          >
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
@@ -1658,7 +1718,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                                 className={`w-8 h-8 rounded-lg font-bold text-xs shrink-0 border transition ${
                                   q.correctAnswer === opt
                                     ? 'bg-emerald-600 text-white border-emerald-600'
-                                    : 'bg-slate-50 text-slate-600 border-slate-300'
+                                    : 'bg-white text-slate-600 border-slate-300'
                                 }`}
                                 title="Klik untuk jadikan kunci jawaban"
                               >
@@ -1666,16 +1726,65 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                               </button>
                               <input
                                 type="text"
-                                required
+                                required={!optImg}
                                 value={optVal}
                                 onChange={(e) => updateOption(q.id, opt, e.target.value)}
-                                placeholder={`Pilihan ${opt} (dukung $...$)`}
-                                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                                onPaste={(e) => handleOptionPaste(e, q.id, opt)}
+                                placeholder={
+                                  optImg
+                                    ? `Keterangan teks Opsi ${opt} (opsional)...`
+                                    : `Pilihan ${opt} (teks, $...$, atau Ctrl+V gambar)`
+                                }
+                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
                               />
+                              <label
+                                title={`Upload gambar untuk Opsi ${opt}`}
+                                className={`p-2 rounded-xl border shrink-0 transition ${
+                                  isUploadingOptImg
+                                    ? 'bg-slate-200 border-slate-300 text-slate-400 cursor-wait'
+                                    : 'bg-white hover:bg-indigo-50 border-slate-300 text-indigo-600 cursor-pointer'
+                                }`}
+                              >
+                                {isUploadingOptImg ? (
+                                  <RefreshCw className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <ImageIcon className="w-4 h-4" />
+                                )}
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  disabled={isUploadingOptImg}
+                                  onChange={(e) => {
+                                    handleOptionImageUpload(q.id, opt, e.target.files[0]);
+                                    e.target.value = '';
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
                             </div>
+
                             {optVal.includes('$') && (
-                              <div className="pl-10 text-xs text-indigo-900 bg-indigo-50/50 px-2 py-1 rounded-lg border border-indigo-100">
+                              <div className="pl-10 text-xs text-indigo-900 bg-indigo-50/70 px-2.5 py-1 rounded-lg border border-indigo-100">
                                 <MathText text={optVal} />
+                              </div>
+                            )}
+
+                            {optImg && (
+                              <div className="pl-10 flex items-start gap-2">
+                                <div className="bg-white p-1.5 rounded-xl border border-slate-200">
+                                  <img
+                                    src={optImg}
+                                    alt={`Gambar Opsi ${opt}`}
+                                    className="max-h-28 w-auto rounded-lg object-contain"
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => updateOptionImage(q.id, opt, null)}
+                                  className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-[11px] font-bold"
+                                >
+                                  Hapus Gambar
+                                </button>
                               </div>
                             )}
                           </div>
