@@ -1,0 +1,298 @@
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { Search, Filter, Calendar, UserCheck, BookOpen, ChevronDown, Check, X } from 'lucide-react';
+
+/**
+ * Komponen pemilih paket ujian yang ramah pengguna untuk Live Monitoring.
+ * Fitur:
+ * 1. Mode Pengawas: Semua guru bisa memantau seluruh ujian (atau filter hanya soal miliknya sendiri).
+ * 2. Filter otomatis "Jadwal Hari Ini" (opsional / bisa dialihkan ke Semua Jadwal).
+ * 3. Filter Tingkat/Kelas (VII, VIII, IX, dll) + Kotak Pencarian Mapel / Judul / Nama Guru.
+ */
+export default function LiveMonitoringExamSelector({
+  exams = [],
+  schedules = [],
+  users = [],
+  currentUser,
+  selectedExamId,
+  onSelectExam,
+}) {
+  const [scopeFilter, setScopeFilter] = useState('all'); // 'all' (semua guru/pengawas) | 'mine' (hanya soal saya)
+  const [onlyToday, setOnlyToday] = useState(false);
+  const [classFilter, setClassFilter] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+
+  const dropdownRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const teacherNameMap = useMemo(() => {
+    const map = {};
+    (users || []).forEach((u) => {
+      map[u.id] = u.name;
+    });
+    return map;
+  }, [users]);
+
+  const todayStr = useMemo(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }, []);
+
+  const todayExamIds = useMemo(() => {
+    const ids = new Set();
+    (schedules || []).forEach((s) => {
+      if (s.exam_date === todayStr && s.exam_id) {
+        ids.add(String(s.exam_id));
+      }
+    });
+    return ids;
+  }, [schedules, todayStr]);
+
+  // Ekstrak daftar tingkat/kelas unik dari target_class
+  const availableClasses = useMemo(() => {
+    const set = new Set();
+    (exams || []).forEach((ex) => {
+      const raw = String(ex.target_class || '').trim().toUpperCase();
+      if (!raw) return;
+      raw.split(/[,;/]+/).forEach((part) => {
+        const clean = part.trim();
+        if (clean) set.add(clean);
+      });
+    });
+    return Array.from(set).sort();
+  }, [exams]);
+
+  // Saring daftar paket ujian berdasarkan filter bertingkat & pencarian
+  const filteredExams = useMemo(() => {
+    const kw = searchQuery.trim().toLowerCase();
+
+    return (exams || []).filter((ex) => {
+      if (scopeFilter === 'mine' && currentUser?.id && String(ex.teacher_id) !== String(currentUser.id)) {
+        return false;
+      }
+
+      if (onlyToday && !todayExamIds.has(String(ex.id))) {
+        return false;
+      }
+
+      if (classFilter !== 'ALL') {
+        const target = String(ex.target_class || '').toUpperCase();
+        if (!target.includes(classFilter)) return false;
+      }
+
+      if (kw) {
+        const teacherName = (teacherNameMap[ex.teacher_id] || '').toLowerCase();
+        const subject = String(ex.subject || '').toLowerCase();
+        const title = String(ex.title || '').toLowerCase();
+        const targetClass = String(ex.target_class || '').toLowerCase();
+        if (
+          !subject.includes(kw) &&
+          !title.includes(kw) &&
+          !teacherName.includes(kw) &&
+          !targetClass.includes(kw)
+        ) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [exams, scopeFilter, currentUser, onlyToday, todayExamIds, classFilter, searchQuery, teacherNameMap]);
+
+  const selectedExam = useMemo(
+    () => (exams || []).find((ex) => String(ex.id) === String(selectedExamId)) || null,
+    [exams, selectedExamId]
+  );
+
+  return (
+    <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+      {/* Baris 1: Toggle Hak Akses Pengawas & Filter Jadwal Hari Ini */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+          <button
+            type="button"
+            onClick={() => setScopeFilter('all')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition ${
+              scopeFilter === 'all'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            <span>Semua Mapel (Mode Pengawas)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setScopeFilter('mine')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition ${
+              scopeFilter === 'mine'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Hanya Soal Saya</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setOnlyToday((prev) => !prev)}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition ${
+            onlyToday
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <Calendar className="w-3.5 h-3.5" />
+          <span>{onlyToday ? '✓ Jadwal Hari Ini Saja' : 'Tampilkan Semua Jadwal'}</span>
+        </button>
+      </div>
+
+      {/* Baris 2: Filter Bertingkat (Kelas + Searchable Dropdown Mapel) */}
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+        {/* Filter Kelas / Rombel */}
+        <div className="sm:col-span-4 relative">
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5">
+            <Filter className="w-4 h-4 text-slate-400 shrink-0" />
+            <select
+              value={classFilter}
+              onChange={(e) => setClassFilter(e.target.value)}
+              className="w-full bg-transparent text-xs sm:text-sm font-semibold text-slate-700 outline-none"
+            >
+              <option value="ALL">Semua Kelas / Tingkat</option>
+              {availableClasses.map((cls) => (
+                <option key={cls} value={cls}>
+                  Kelas {cls}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Searchable Dropdown Paket Ujian / Mapel */}
+        <div className="sm:col-span-8 relative" ref={dropdownRef}>
+          <button
+            type="button"
+            onClick={() => setDropdownOpen((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 bg-slate-50 hover:bg-slate-100/80 border border-slate-300 rounded-xl px-3.5 py-2.5 text-left transition"
+          >
+            <div className="min-w-0 flex-1">
+              {selectedExam ? (
+                <div className="truncate">
+                  <span className="text-xs font-extrabold text-indigo-700 uppercase mr-1.5">
+                    [{selectedExam.target_class || '-'}]
+                  </span>
+                  <span className="text-xs sm:text-sm font-bold text-slate-800">
+                    {selectedExam.subject || selectedExam.title}
+                  </span>
+                  <span className="text-xs text-slate-500 ml-1.5">
+                    — {selectedExam.title}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-xs sm:text-sm text-slate-500 font-medium">
+                  Pilih Mata Pelajaran / Paket Ujian ({filteredExams.length} tersedia)...
+                </span>
+              )}
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-500 shrink-0 transition-transform ${
+                dropdownOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {dropdownOpen && (
+            <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl z-40 overflow-hidden">
+              {/* Kotak Ketik Pencarian Cepat */}
+              <div className="p-2.5 border-b border-slate-100 bg-slate-50 flex items-center gap-2">
+                <Search className="w-4 h-4 text-slate-400 shrink-0" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Ketik nama mapel, judul ujian, kelas, atau nama guru..."
+                  className="w-full bg-transparent text-xs sm:text-sm text-slate-800 outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Daftar Hasil Tersaring */}
+              <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                {filteredExams.length === 0 ? (
+                  <div className="p-4 text-center text-xs text-slate-500">
+                    Tidak ada paket ujian yang cocok dengan filter ini.
+                  </div>
+                ) : (
+                  filteredExams.map((ex) => {
+                    const isSelected = String(ex.id) === String(selectedExamId);
+                    const isToday = todayExamIds.has(String(ex.id));
+                    const teacherName = teacherNameMap[ex.teacher_id] || 'Guru';
+
+                    return (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectExam(ex.id);
+                          setDropdownOpen(false);
+                        }}
+                        className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 transition ${
+                          isSelected ? 'bg-indigo-50' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-[11px] font-extrabold">
+                              {ex.target_class || 'Semua Kelas'}
+                            </span>
+                            <span className="text-xs sm:text-sm font-bold text-slate-800 truncate">
+                              {ex.subject || 'Mata Pelajaran'}
+                            </span>
+                            {isToday && (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">
+                                Hari Ini
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-500 truncate">
+                            {ex.title} • Pembuat: <b className="text-slate-600">{teacherName}</b>
+                          </p>
+                        </div>
+
+                        {isSelected && <Check className="w-4 h-4 text-indigo-600 shrink-0" />}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
