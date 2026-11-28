@@ -499,19 +499,33 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     setQuestions([]);
   };
 
-  const handleStartEditExam = (ex) => {
-    setEditingExamId(ex.id);
+  const handleStartEditExam = async (ex) => {
+    let fullExam = ex;
+    if (!Array.isArray(ex.questions)) {
+      const { data, error } = await supabase
+        .from('exams')
+        .select('*')
+        .eq('id', ex.id)
+        .single();
+      if (error || !data) {
+        showToast('Gagal memuat butir soal ujian untuk diedit.', 'error');
+        return;
+      }
+      fullExam = data;
+    }
+
+    setEditingExamId(fullExam.id);
     setExamMeta({
-      title: ex.title || '',
-      subject: ex.subject || '',
-      target_class: ex.target_class || '',
-      duration_minutes: ex.duration_minutes || 60,
-      token: ex.token || generateToken(),
+      title: fullExam.title || '',
+      subject: fullExam.subject || '',
+      target_class: fullExam.target_class || '',
+      duration_minutes: fullExam.duration_minutes || 60,
+      token: fullExam.token || generateToken(),
     });
-    const cloned = Array.isArray(ex.questions) ? JSON.parse(JSON.stringify(ex.questions)) : [];
+    const cloned = Array.isArray(fullExam.questions) ? JSON.parse(JSON.stringify(fullExam.questions)) : [];
     setQuestions(normalizeQuestionsTo100(cloned));
     setTab('create');
-    showToast(`Mode Edit aktif untuk ujian "${ex.title}".`);
+    showToast(`Mode Edit aktif untuk ujian "${fullExam.title}".`);
   };
 
   const handleSaveExam = async (e) => {
@@ -669,8 +683,12 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     return true;
   });
 
-  const openEssayGradingModal = (sub) => {
-    const examObj = exams.find((e) => e.id === sub.exam_id);
+  const openEssayGradingModal = async (sub) => {
+    let examObj = exams.find((e) => e.id === sub.exam_id);
+    if (examObj && !Array.isArray(examObj.questions)) {
+      const { data } = await supabase.from('exams').select('*').eq('id', examObj.id).single();
+      if (data) examObj = data;
+    }
     const initialScores = {};
     examObj?.questions?.forEach((q) => {
       if (q.type === 'ESAI') {
@@ -2200,12 +2218,14 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         </div>
       )}
 
-      {/* TAB 5: LIVE MONITORING */}
+      {/* TAB 5: LIVE MONITORING (Seluruh guru dapat memantau semua ujian sebagai pengawas) */}
       {tab === 'live' && (
         <LiveMonitoringPanel
-          exams={myExams}
+          exams={exams}
+          schedules={schedules}
           users={users}
           submissions={submissions}
+          currentUser={currentUser}
           refreshData={refreshData}
           showToast={showToast}
         />
