@@ -1,0 +1,25 @@
+{
+  "short_name": "CBT Subanul Yaum",
+  "name": "Ujian Online MTs Subanul Yaum",
+  "description": "Sistem Ujian Online Berbasis Pengawasan Aktif MTs Subanul Yaum",
+  "icons": [
+    {
+      "src": "/logo.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/logo.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "/",
+  "scope": "/",
+  "background_color": "#1e1b4b",
+  "theme_color": "#1e1b4b",
+  "display": "standalone",
+  "orientation": "portrait"
+}
