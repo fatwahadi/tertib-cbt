@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Activity, RefreshCw, PlusCircle, WifiOff, RotateCcw } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import LiveMonitoringExamSelector from '../common/LiveMonitoringExamSelector';
 
-export default function LiveMonitoringPanel({ exams, users, submissions, refreshData, showToast }) {
+export default function LiveMonitoringPanel({ exams = [], schedules = [], users = [], submissions = [], currentUser, refreshData, showToast }) {
   const [selectedExamId, setSelectedExamId] = useState(exams[0]?.id || '');
   const [sessions, setSessions] = useState([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
@@ -229,17 +230,11 @@ export default function LiveMonitoringPanel({ exams, users, submissions, refresh
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={selectedExamId}
-              onChange={(e) => setSelectedExamId(e.target.value)}
-              className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm font-bold text-slate-700 bg-white max-w-xs sm:max-w-md"
-            >
-              {exams.map((ex) => (
-                <option key={ex.id} value={ex.id}>
-                  [{ex.target_class}] {ex.subject} — {ex.title} (Token: {ex.token})
-                </option>
-              ))}
-            </select>
+            {activeExam?.token && (
+              <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">
+                Token: <span className="font-mono font-extrabold tracking-wider">{activeExam.token}</span>
+              </div>
+            )}
 
             <button
               type="button"
@@ -254,6 +249,15 @@ export default function LiveMonitoringPanel({ exams, users, submissions, refresh
             </button>
           </div>
         </div>
+
+        <LiveMonitoringExamSelector
+          exams={exams}
+          schedules={schedules}
+          users={users}
+          currentUser={currentUser}
+          selectedExamId={selectedExamId}
+          onSelectExam={(id) => setSelectedExamId(id)}
+        />
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
@@ -333,7 +337,7 @@ export default function LiveMonitoringPanel({ exams, users, submissions, refresh
               {targetStudents.map((stu, idx) => {
                 const sub = examSubmissions.find((s) => s.student_id === stu.id);
                 const sess = sessions.find((s) => s.student_id === stu.id);
-                const totalQ = activeExam?.questions?.length || 0;
+                const totalQ = activeExam?.questions?.length || sess?.total_questions || 0;
                 const answeredQ = sess?.answered_count || 0;
                 const pct = totalQ > 0 ? Math.min(100, Math.round((answeredQ / totalQ) * 100)) : 0;
 
