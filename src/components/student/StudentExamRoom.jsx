@@ -108,7 +108,7 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
 
   useEffect(() => {
     if (!sessionReady) return;
-    const jitterMs = 16000 + Math.floor(Math.random() * 6000);
+    const jitterMs = 45000 + Math.floor(Math.random() * 10000);
 
     const heartbeat = setInterval(async () => {
       if (isFinishedRef.current) return;
@@ -146,15 +146,28 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
   }, [sessionReady, exam.id, student.id, showToast]);
 
   const saveDebounceRef = useRef(null);
+  const hasUnsyncedChangesRef = useRef(false);
+
   const handleAnswerChange = (newAnswersObj) => {
     setAnswers(newAnswersObj);
     answersRef.current = newAnswersObj;
+    hasUnsyncedChangesRef.current = true;
     setSaveStatus('saving');
 
+    // Simpan instan ke localStorage perangkat siswa (0 Disk IO Supabase)
+    try {
+      localStorage.setItem(
+        `ujianguard_backup_${exam.id}_${student.id}`,
+        JSON.stringify({ answers: newAnswersObj, remaining_seconds: timeLeftRef.current })
+      );
+    } catch (e) {}
+
+    // Kumpulkan klik cepat siswa dalam jendela 4.5 detik menjadi 1x tulis database
     if (saveDebounceRef.current) clearTimeout(saveDebounceRef.current);
     saveDebounceRef.current = setTimeout(() => {
+      hasUnsyncedChangesRef.current = false;
       syncAutoSave(newAnswersObj, timeLeftRef.current);
-    }, 1500);
+    }, 4500);
   };
 
   const retrySubmitPayload = async (payloadToSend) => {
@@ -455,7 +468,27 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
     );
   }
 
-  const currentQuestion = exam.questions[currentIndex];
+  const questionList = Array.isArray(exam.questions) ? exam.questions : [];
+  if (questionList.length === 0) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
+        <div className="bg-white w-full max-w-md rounded-3xl p-6 text-center space-y-4 shadow-2xl">
+          <h2 className="text-lg font-extrabold text-slate-900">Butir Soal Tidak Tersedia</h2>
+          <p className="text-xs text-slate-600">
+            Data soal gagal dimuat atau belum tersedia. Silakan kembali lalu klik Mulai Ujian ulang.
+          </p>
+          <button
+            type="button"
+            onClick={onFinish}
+            className="w-full py-3 bg-indigo-600 text-white font-bold rounded-xl text-sm"
+          >
+            Kembali ke Daftar Ujian
+          </button>
+        </div>
+      </div>
+    );
+  }
+  const currentQuestion = questionList[currentIndex] || questionList[0];
   const answeredCount = exam.questions.filter((q) => isQuestionAnswered(q)).length;
 
   let bsGroupStart = currentIndex;
