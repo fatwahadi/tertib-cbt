@@ -376,8 +376,11 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
   const isQuestionAnswered = (q) => {
     const ans = answers[q.id];
     if (!ans) return false;
-    if (q.type === 'MENJODOHKAN' || (q.type === 'BS' && typeof ans === 'object')) {
-      return Object.values(ans).some((v) => Boolean(v));
+    if (q.type === 'MENJODOHKAN' && Array.isArray(q.pairs)) {
+      return q.pairs.every((_, idx) => Boolean(ans[idx]));
+    }
+    if (q.type === 'BS' && Array.isArray(q.statements)) {
+      return typeof ans === 'object' && q.statements.every((_, idx) => Boolean(ans[idx]));
     }
     return String(ans).trim().length > 0;
   };
@@ -971,18 +974,46 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
               type="button"
               disabled={submitting}
               onClick={() => {
+                const unansweredIndices = exam.questions
+                  .map((q, idx) => (!isQuestionAnswered(q) ? idx : -1))
+                  .filter((idx) => idx !== -1);
+
+                if (unansweredIndices.length > 0) {
+                  const unansweredNumbers = unansweredIndices.map((idx) => idx + 1);
+                  const previewNums =
+                    unansweredNumbers.length > 8
+                      ? `${unansweredNumbers.slice(0, 8).join(', ')}, dll.`
+                      : unansweredNumbers.join(', ');
+                  showToast(
+                    `Wajib mengisi semua soal! Masih ada ${unansweredNumbers.length} soal kosong (No: ${previewNums}).`,
+                    'error'
+                  );
+                  setCurrentIndex(unansweredIndices[0]);
+                  return;
+                }
+
                 if (
                   window.confirm(
-                    `Anda telah menjawab ${answeredCount} dari ${exam.questions.length} soal. Kumpulkan ujian sekarang?`
+                    `Seluruh soal (${answeredCount} dari ${exam.questions.length}) sudah terisi. Kumpulkan ujian sekarang?`
                   )
                 ) {
                   submitExamToDatabase(null);
                 }
               }}
-              className="px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-lg shadow-emerald-200 flex items-center gap-2"
+              className={`px-6 py-3 rounded-2xl text-white text-sm font-extrabold shadow-lg flex items-center gap-2 transition ${
+                answeredCount < exam.questions.length
+                  ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-200'
+                  : 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-200'
+              }`}
             >
               <CheckSquare className="w-4 h-4" />
-              <span>{submitting ? 'Mengirim...' : 'Kumpulkan Ujian'}</span>
+              <span>
+                {submitting
+                  ? 'Mengirim...'
+                  : answeredCount < exam.questions.length
+                  ? `Belum Lengkap (${answeredCount}/${exam.questions.length})`
+                  : 'Kumpulkan Ujian'}
+              </span>
             </button>
           )}
         </div>
