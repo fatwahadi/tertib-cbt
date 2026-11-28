@@ -6,7 +6,8 @@ import { Search, Filter, Calendar, UserCheck, BookOpen, ChevronDown, Check, X } 
  * Fitur:
  * 1. Mode Pengawas: Semua guru bisa memantau seluruh ujian (atau filter hanya soal miliknya sendiri).
  * 2. Filter otomatis "Jadwal Hari Ini" (opsional / bisa dialihkan ke Semua Jadwal).
- * 3. Filter Tingkat/Kelas (VII, VIII, IX, dll) + Kotak Pencarian Mapel / Judul / Nama Guru.
+ * 3. Filter Tingkat/Kelas (7A, 8A, 9A, dll) + Kotak Pencarian Mapel / Judul / Nama Guru.
+ * 4. Sinkronisasi otomatis: saat filter kelas/mode diganti, ujian aktif otomatis menyesuaikan.
  */
 export default function LiveMonitoringExamSelector({
   exams = [],
@@ -16,7 +17,7 @@ export default function LiveMonitoringExamSelector({
   selectedExamId,
   onSelectExam,
 }) {
-  const [scopeFilter, setScopeFilter] = useState('all'); // 'all' (semua guru/pengawas) | 'mine' (hanya soal saya)
+  const [scopeFilter, setScopeFilter] = useState('all'); // 'all' | 'mine'
   const [onlyToday, setOnlyToday] = useState(false);
   const [classFilter, setClassFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -89,7 +90,10 @@ export default function LiveMonitoringExamSelector({
 
       if (classFilter !== 'ALL') {
         const target = String(ex.target_class || '').toUpperCase();
-        if (!target.includes(classFilter)) return false;
+        const classTokens = target.split(/[,;/\s]+/).filter(Boolean);
+        if (!classTokens.includes(classFilter) && target !== classFilter) {
+          return false;
+        }
       }
 
       if (kw) {
@@ -111,9 +115,26 @@ export default function LiveMonitoringExamSelector({
     });
   }, [exams, scopeFilter, currentUser, onlyToday, todayExamIds, classFilter, searchQuery, teacherNameMap]);
 
+  // Sinkronisasi otomatis: jika ujian aktif saat ini tidak termasuk dalam hasil filter baru,
+  // langsung pindahkan ke ujian pertama yang sesuai dengan filter (atau kosongkan jika tidak ada).
+  useEffect(() => {
+    if (!onSelectExam) return;
+    const isCurrentStillValid = filteredExams.some(
+      (ex) => String(ex.id) === String(selectedExamId)
+    );
+
+    if (!isCurrentStillValid) {
+      if (filteredExams.length > 0) {
+        onSelectExam(filteredExams[0].id);
+      } else if (selectedExamId) {
+        onSelectExam('');
+      }
+    }
+  }, [filteredExams, selectedExamId, onSelectExam]);
+
   const selectedExam = useMemo(
-    () => (exams || []).find((ex) => String(ex.id) === String(selectedExamId)) || null,
-    [exams, selectedExamId]
+    () => filteredExams.find((ex) => String(ex.id) === String(selectedExamId)) || null,
+    [filteredExams, selectedExamId]
   );
 
   return (
@@ -170,7 +191,10 @@ export default function LiveMonitoringExamSelector({
             <Filter className="w-4 h-4 text-slate-400 shrink-0" />
             <select
               value={classFilter}
-              onChange={(e) => setClassFilter(e.target.value)}
+              onChange={(e) => {
+                setClassFilter(e.target.value);
+                setSearchQuery('');
+              }}
               className="w-full bg-transparent text-xs sm:text-sm font-semibold text-slate-700 outline-none"
             >
               <option value="ALL">Semua Kelas / Tingkat</option>
@@ -202,10 +226,15 @@ export default function LiveMonitoringExamSelector({
                   <span className="text-xs text-slate-500 ml-1.5">
                     — {selectedExam.title}
                   </span>
+                  <span className="ml-2 px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-bold">
+                    {filteredExams.length} mapel
+                  </span>
                 </div>
               ) : (
                 <span className="text-xs sm:text-sm text-slate-500 font-medium">
-                  Pilih Mata Pelajaran / Paket Ujian ({filteredExams.length} tersedia)...
+                  {filteredExams.length === 0
+                    ? `Belum ada paket ujian untuk ${classFilter === 'ALL' ? 'filter ini' : `Kelas ${classFilter}`}`
+                    : `Pilih Mata Pelajaran / Paket Ujian (${filteredExams.length} tersedia)...`}
                 </span>
               )}
             </div>
