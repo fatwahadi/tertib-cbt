@@ -13,6 +13,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [impersonatorAdmin, setImpersonatorAdmin] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [startingExamId, setStartingExamId] = useState(null);
   const [toast, setToast] = useState(null);
 
   const [users, setUsers] = useState([]);
@@ -50,15 +51,60 @@ export default function App() {
     }
   }, []);
 
+  // OPTIMASI DISK IO:
+  // 1. Jangan menarik kolom berat (questions JSONB berisi gambar/audio Base64, answers JSONB) untuk seluruh daftar.
+  // 2. Untuk role siswa, filter data hanya untuk kelas & ID siswa yang bersangkutan.
   const fetchAllData = useCallback(async () => {
     if (!currentUser) return;
     setLoading(true);
     try {
+      const isStudent = currentUser.role === 'siswa';
+      const studentClass = String(currentUser.class_name || '').trim().toUpperCase();
+
+      const usersQuery = isStudent
+        ? supabase
+            .from('users')
+            .select('id, name, username, role, class_name, exam_number, photo_url')
+            .eq('id', currentUser.id)
+        : supabase
+            .from('users')
+            .select('id, name, username, role, class_name, exam_number, photo_url, created_at')
+            .order('created_at', { ascending: false });
+
+      let examsQuery = supabase
+        .from('exams')
+        .select('id, title, subject, target_class, duration_minutes, token, teacher_id, created_at')
+        .order('created_at', { ascending: false });
+
+      if (isStudent && studentClass) {
+        examsQuery = examsQuery.ilike('target_class', `%${studentClass}%`);
+      }
+
+      const subsQuery = isStudent
+        ? supabase
+            .from('submissions')
+            .select(
+              'id, exam_id, student_id, pg_score, essay_score, total_score, is_essay_graded, status, termination_reason, violations, allow_retake, submitted_at'
+            )
+            .eq('student_id', currentUser.id)
+            .order('submitted_at', { ascending: false })
+        : supabase
+            .from('submissions')
+            .select(
+              'id, exam_id, student_id, answers, pg_score, essay_score, essay_detail, total_score, is_essay_graded, status, termination_reason, violations, allow_retake, submitted_at'
+            )
+            .order('submitted_at', { ascending: false });
+
+      const schedQuery = supabase
+        .from('exam_schedules')
+        .select('*')
+        .order('exam_date', { ascending: true });
+
       const [usersRes, examsRes, subsRes, schedRes] = await Promise.all([
-        supabase.from('users').select('*').order('created_at', { ascending: false }),
-        supabase.from('exams').select('*').order('created_at', { ascending: false }),
-        supabase.from('submissions').select('*').order('submitted_at', { ascending: false }),
-        supabase.from('exam_schedules').select('*').order('exam_date', { ascending: true }),
+        usersQuery,
+        examsQuery,
+        subsQuery,
+        schedQuery,
       ]);
 
       if (usersRes.data) setUsers(usersRes.data);
@@ -77,6 +123,40 @@ export default function App() {
       fetchAllData();
     }
   }, [currentUser, fetchAllData]);
+
+  // Ambil detail questions (termasuk gambar/audio) HANYA untuk 1 ujian yang benar-benar akan dikerjakan siswa
+  const handleStartStudentExam = async (examMeta) => {
+    if (!examMeta?.id) return;
+    if (Array.isArray(examMeta.questions) && examMeta.questions.length > 0) {
+      setActiveExam(examMeta);
+      return;
+    }
+
+    setStartingExamId(examMeta.id);
+    try {
+      const { data, error } = await supabase
+        .from('exams')
+        .select('*')
+        .eq('id', examMeta.id)
+        .single();
+
+      if (error || !data) {
+        showToast('Gagal memuat butir soal ujian. Periksa koneksi internet Anda.', 'error');
+        return;
+      }
+
+      if (!Array.isArray(data.questions) || data.questions.length === 0) {
+        showToast('Paket ujian ini belum memiliki butir soal.', 'error');
+        return;
+      }
+
+      setActiveExam(data);
+    } catch (err) {
+      showToast('Koneksi bermasalah saat mengunduh soal ujian.', 'error');
+    } finally {
+      setStartingExamId(null);
+    }
+  };
 
   const handleLogin = async (username, password) => {
     setLoading(true);
@@ -178,7 +258,6 @@ export default function App() {
     <div className="min-h-screen bg-slate-100 text-slate-800 flex flex-col">
       {toast && <ToastBanner toast={toast} />}
 
-      {/* BANNER MODE IMPERSONATE / MASUK SEBAGAI AKUN LAIN */}
       {impersonatorAdmin && (
         <div className="bg-amber-400 text-slate-950 px-4 py-2.5 shadow-md sticky top-0 z-40 border-b-2 border-amber-500">
           <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
@@ -288,7 +367,8 @@ export default function App() {
             exams={exams}
             submissions={submissions}
             schedules={schedules}
-            onStartExam={(exam) => setActiveExam(exam)}
+            startingExamId={startingExamId}
+            onStartExam={handleStartStudentExam}
             showToast={showToast}
           />
         )}
