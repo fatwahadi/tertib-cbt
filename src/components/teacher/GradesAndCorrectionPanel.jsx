@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import {
-  FileSpreadsheet, Printer, CheckSquare, Trash2, RefreshCw,
+  FileSpreadsheet, CheckSquare, Trash2, RefreshCw,
   Eye, CheckCircle2, XCircle, AlertTriangle, BarChart3,
   Users, Filter, MessageSquare, Save, HelpCircle, UserX
 } from 'lucide-react';
@@ -10,10 +10,8 @@ import { calculateAutoQuestionScore } from '../../utils/examHelpers';
 import MathText from '../common/MathText';
 
 export default function GradesAndCorrectionPanel({
-  currentUser,
   exams,
   myExams,
-  submissions,
   mySubmissions,
   users,
   openEssayGradingModal,
@@ -23,18 +21,13 @@ export default function GradesAndCorrectionPanel({
   // Sub-tab utama: 'list' (Daftar Nilai Siswa) | 'analysis' (Analisis Butir Soal)
   const [subTab, setSubTab] = useState('list');
 
-  // Filter utama
+  // Filter utama (Kelas & Mata Pelajaran)
   const [gradeClassFilter, setGradeClassFilter] = useState('ALL');
   const [gradeSubjectFilter, setGradeSubjectFilter] = useState('ALL');
-  const [gradeExamFilter, setGradeExamFilter] = useState('ALL');
 
   // Filter status cepat & KKM
   const [statusFilter, setStatusFilter] = useState('ALL'); // ALL | PENDING_ESSAY | PASSED | FAILED | NOT_SUBMITTED
   const [kkmValue, setKkmValue] = useState(75);
-
-  // State Cetak Rapor PDF
-  const [reportClassFilter, setReportClassFilter] = useState('');
-  const [reportStudentId, setReportStudentId] = useState('');
 
   // State Hapus Submission
   const [deletingSubId, setDeletingSubId] = useState(null);
@@ -89,8 +82,8 @@ export default function GradesAndCorrectionPanel({
     [myExams]
   );
 
-  // Filter paket ujian sesuai kelas & mapel yang dipilih
-  const filteredExamOptions = useMemo(() => {
+  // Paket ujian yang cocok dengan filter Kelas & Mapel saat ini
+  const matchingExams = useMemo(() => {
     return myExams.filter((ex) => {
       if (gradeClassFilter !== 'ALL' && ex.target_class !== gradeClassFilter) return false;
       if (gradeSubjectFilter !== 'ALL' && ex.subject !== gradeSubjectFilter) return false;
@@ -98,31 +91,26 @@ export default function GradesAndCorrectionPanel({
     });
   }, [myExams, gradeClassFilter, gradeSubjectFilter]);
 
-  // Filter dasar submission berdasarkan Kelas, Mapel, dan Paket Ujian
+  // Filter dasar submission berdasarkan Kelas dan Mata Pelajaran
   const baseFilteredSubmissions = useMemo(() => {
     return mySubmissions.filter((sub) => {
       const stu = users.find((u) => u.id === sub.student_id);
       const ex = exams.find((e) => e.id === sub.exam_id);
       if (gradeClassFilter !== 'ALL' && stu?.class_name !== gradeClassFilter) return false;
       if (gradeSubjectFilter !== 'ALL' && ex?.subject !== gradeSubjectFilter) return false;
-      if (gradeExamFilter !== 'ALL' && sub.exam_id !== gradeExamFilter) return false;
       return true;
     });
-  }, [mySubmissions, users, exams, gradeClassFilter, gradeSubjectFilter, gradeExamFilter]);
+  }, [mySubmissions, users, exams, gradeClassFilter, gradeSubjectFilter]);
 
-  // Daftar siswa yang BELUM mengerjakan (aktif jika filter Kelas atau Paket Ujian dipilih)
+  // Daftar siswa yang BELUM mengerjakan (aktif jika filter Kelas dipilih)
   const notSubmittedStudents = useMemo(() => {
-    if (gradeClassFilter === 'ALL' && gradeExamFilter === 'ALL') return [];
-    const targetExam = gradeExamFilter !== 'ALL' ? exams.find((e) => e.id === gradeExamFilter) : null;
-    const targetClass = gradeClassFilter !== 'ALL' ? gradeClassFilter : targetExam?.target_class;
-    if (!targetClass) return [];
-
-    const classStudents = users.filter((u) => u.role === 'siswa' && u.class_name === targetClass);
+    if (gradeClassFilter === 'ALL') return [];
+    const classStudents = users.filter((u) => u.role === 'siswa' && u.class_name === gradeClassFilter);
     const submittedIds = new Set(baseFilteredSubmissions.map((s) => s.student_id));
     return classStudents
       .filter((stu) => !submittedIds.has(stu.id))
       .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-  }, [gradeClassFilter, gradeExamFilter, exams, users, baseFilteredSubmissions]);
+  }, [gradeClassFilter, users, baseFilteredSubmissions]);
 
   // Statistik ringkas untuk badge filter status cepat
   const statusCounts = useMemo(() => {
@@ -231,21 +219,30 @@ export default function GradesAndCorrectionPanel({
     };
   };
 
+  // Target ujian untuk tab Analisis Butir Soal (ambil dari filter Kelas + Mapel)
+  const activeAnalysisExam = useMemo(() => {
+    if (matchingExams.length === 1) return matchingExams[0];
+    if (gradeClassFilter !== 'ALL' && gradeSubjectFilter !== 'ALL' && matchingExams.length > 0) {
+      return matchingExams[0];
+    }
+    return null;
+  }, [matchingExams, gradeClassFilter, gradeSubjectFilter]);
+
   // Muat soal ketika guru berpindah ke tab Analisis Butir Soal
   const handleSwitchToAnalysis = async () => {
     setSubTab('analysis');
-    if (gradeExamFilter !== 'ALL') {
-      await getFullExam(gradeExamFilter);
+    if (activeAnalysisExam?.id) {
+      await getFullExam(activeAnalysisExam.id);
     }
   };
 
-  // Hitung Analisis Butir Soal (hanya dijalankan saat subTab === 'analysis' dan paket ujian dipilih)
+  // Hitung Analisis Butir Soal
   const itemAnalysisRows = useMemo(() => {
-    if (subTab !== 'analysis' || gradeExamFilter === 'ALL') return [];
-    const examObj = fullExamsCache[gradeExamFilter] || exams.find((e) => e.id === gradeExamFilter);
+    if (subTab !== 'analysis' || !activeAnalysisExam?.id) return [];
+    const examObj = fullExamsCache[activeAnalysisExam.id] || exams.find((e) => e.id === activeAnalysisExam.id);
     if (!examObj || !Array.isArray(examObj.questions)) return [];
 
-    const relevantSubs = baseFilteredSubmissions.filter((s) => s.exam_id === gradeExamFilter);
+    const relevantSubs = baseFilteredSubmissions.filter((s) => s.exam_id === examObj.id);
     if (relevantSubs.length === 0) return [];
 
     return examObj.questions.map((q, idx) => {
@@ -297,7 +294,7 @@ export default function GradesAndCorrectionPanel({
         difficultyColor,
       };
     });
-  }, [subTab, gradeExamFilter, fullExamsCache, exams, baseFilteredSubmissions]);
+  }, [subTab, activeAnalysisExam, fullExamsCache, exams, baseFilteredSubmissions]);
 
   const handleDeleteSubmission = async (subId, studentName) => {
     if (!window.confirm(`Hapus hasil nilai ujian milik "${studentName}"? Siswa dapat mengerjakan ulang setelah dihapus.`)) {
@@ -362,129 +359,6 @@ export default function GradesAndCorrectionPanel({
     showToast(`Berhasil mengunduh ${rows.length} baris rekap nilai!`);
   };
 
-  const handlePrintStudentReportPDF = (studentId) => {
-    const stu = users.find((u) => u.id === studentId);
-    if (!stu) return;
-
-    const studentSubs = submissions.filter((s) => s.student_id === stu.id);
-    if (studentSubs.length === 0) {
-      showToast('Siswa ini belum memiliki riwayat ujian yang dikumpulkan.', 'error');
-      return;
-    }
-
-    const printWindow = window.open('', '_blank', 'width=900,height=700');
-    if (!printWindow) {
-      showToast('Pop-up diblokir oleh browser. Izinkan pop-up untuk mencetak PDF.', 'error');
-      return;
-    }
-
-    const logoUrl = `${window.location.origin}/logo.png`;
-    const avgScore = Math.round(
-      studentSubs.reduce((acc, cur) => acc + (Number(cur.total_score) || 0), 0) / studentSubs.length
-    );
-
-    const rowsHtml = studentSubs
-      .map((sub, idx) => {
-        const ex = exams.find((e) => e.id === sub.exam_id);
-        const statusText =
-          sub.status === 'terminated'
-            ? `Dihentikan (${sub.violations?.length || 3}x Pelanggaran)`
-            : sub.is_essay_graded
-            ? 'Final'
-            : 'Sementara (Esai Belum Dikoreksi)';
-
-        return `
-          <tr>
-            <td style="text-align:center;">${idx + 1}</td>
-            <td>${ex?.subject || '-'}</td>
-            <td>${ex?.title || '-'}</td>
-            <td style="text-align:center;">${sub.pg_score}</td>
-            <td style="text-align:center;">${sub.essay_score}</td>
-            <td style="text-align:center; font-weight:bold; font-size:14px;">${sub.total_score}</td>
-            <td style="text-align:center;">${statusText}</td>
-          </tr>
-        `;
-      })
-      .join('');
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Laporan Nilai Ujian - ${stu.name}</title>
-        <style>
-          body { font-family: Arial, Helvetica, sans-serif; padding: 28px; color: #1e293b; }
-          .header-kop { display: flex; align-items: center; justify-content: center; gap: 14px; border-bottom: 3px double #1e293b; padding-bottom: 12px; margin-bottom: 20px; }
-          .kop-logo { width: 56px; height: 56px; object-fit: contain; flex-shrink: 0; }
-          .kop-text { text-align: center; }
-          .kop-text h1 { margin: 0; font-size: 18px; text-transform: uppercase; letter-spacing: 0.5px; }
-          .kop-text p { margin: 4px 0 0 0; font-size: 12px; color: #475569; }
-          .meta { width: 100%; margin-bottom: 18px; font-size: 13px; }
-          .meta td { padding: 3px 6px; }
-          table.grades { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 24px; }
-          table.grades th, table.grades td { border: 1px solid #94a3b8; padding: 8px 10px; }
-          table.grades th { background-color: #f1f5f9; text-align: center; font-weight: bold; }
-          .summary { text-align: right; font-size: 14px; margin-bottom: 36px; }
-          .footer { display: flex; justify-content: flex-end; font-size: 12px; }
-          .sign-box { text-align: center; width: 220px; }
-          @media print { body { padding: 0; } @page { margin: 15mm; } }
-        </style>
-      </head>
-      <body>
-        <div class="header-kop">
-          <img src="${logoUrl}" alt="Logo Sekolah" class="kop-logo" onerror="this.style.display='none'" />
-          <div class="kop-text">
-            <h1>MTs Subanul Yaum</h1>
-            <p>Laporan Hasil Evaluasi / Ujian Online Siswa</p>
-          </div>
-        </div>
-        <table class="meta">
-          <tr>
-            <td style="width:140px;"><strong>Nama Siswa</strong></td><td style="width:10px;">:</td><td>${stu.name}</td>
-            <td style="width:140px;"><strong>Kelas</strong></td><td style="width:10px;">:</td><td>${stu.class_name || '-'}</td>
-          </tr>
-          <tr>
-            <td><strong>No. Peserta / NISN</strong></td><td>:</td><td>${stu.exam_number || stu.username}</td>
-            <td><strong>Tanggal Cetak</strong></td><td>:</td><td>${new Date().toLocaleDateString('id-ID', { dateStyle: 'long' })}</td>
-          </tr>
-        </table>
-        <table class="grades">
-          <thead>
-            <tr>
-              <th style="width:36px;">No</th>
-              <th>Mata Pelajaran</th>
-              <th>Paket / Judul Ujian</th>
-              <th style="width:75px;">Skor Auto</th>
-              <th style="width:75px;">Skor Esai</th>
-              <th style="width:85px;">Nilai Akhir</th>
-              <th style="width:130px;">Keterangan</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-        <div class="summary">Rata-Rata Nilai Ujian: <strong>${avgScore}</strong></div>
-        <div class="footer">
-          <div class="sign-box">
-            <p>Mengetahui,<br/>Guru / Wali Kelas</p><br/><br/><br/>
-            <p><strong><u>${currentUser.name}</u></strong></p>
-          </div>
-        </div>
-        <script>
-          window.onload = function() {
-            var imgs = document.images; var loaded = 0;
-            if (!imgs || imgs.length === 0) { setTimeout(function() { window.print(); }, 250); return; }
-            function checkDone() { loaded++; if (loaded >= imgs.length) setTimeout(function() { window.print(); }, 250); }
-            for (var i = 0; i < imgs.length; i++) {
-              if (imgs[i].complete) checkDone(); else { imgs[i].onload = checkDone; imgs[i].onerror = checkDone; }
-            }
-          };
-        </script>
-      </body>
-      </html>
-    `);
-    printWindow.document.close();
-  };
-
   return (
     <div className="space-y-4">
       {/* PANEL FILTER UTAMA */}
@@ -518,14 +392,23 @@ export default function GradesAndCorrectionPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
           <div>
             <label className="block text-[11px] font-semibold text-slate-500 mb-1">1. Filter Kelas</label>
             <select
               value={gradeClassFilter}
-              onChange={(e) => {
-                setGradeClassFilter(e.target.value);
+              onChange={async (e) => {
+                const val = e.target.value;
+                setGradeClassFilter(val);
                 setStatusFilter('ALL');
+                if (subTab === 'analysis' && val !== 'ALL') {
+                  const target = myExams.find(
+                    (ex) =>
+                      ex.target_class === val &&
+                      (gradeSubjectFilter === 'ALL' || ex.subject === gradeSubjectFilter)
+                  );
+                  if (target) await getFullExam(target.id);
+                }
               }}
               className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
             >
@@ -542,9 +425,17 @@ export default function GradesAndCorrectionPanel({
             <label className="block text-[11px] font-semibold text-slate-500 mb-1">2. Filter Mata Pelajaran</label>
             <select
               value={gradeSubjectFilter}
-              onChange={(e) => {
-                setGradeSubjectFilter(e.target.value);
-                setGradeExamFilter('ALL');
+              onChange={async (e) => {
+                const val = e.target.value;
+                setGradeSubjectFilter(val);
+                if (subTab === 'analysis' && val !== 'ALL') {
+                  const target = myExams.find(
+                    (ex) =>
+                      ex.subject === val &&
+                      (gradeClassFilter === 'ALL' || ex.target_class === gradeClassFilter)
+                  );
+                  if (target) await getFullExam(target.id);
+                }
               }}
               className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
             >
@@ -552,28 +443,6 @@ export default function GradesAndCorrectionPanel({
               {availableGradeSubjects.map((subj) => (
                 <option key={subj} value={subj}>
                   {subj}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">3. Filter Paket Ujian</label>
-            <select
-              value={gradeExamFilter}
-              onChange={async (e) => {
-                const val = e.target.value;
-                setGradeExamFilter(val);
-                if (subTab === 'analysis' && val !== 'ALL') {
-                  await getFullExam(val);
-                }
-              }}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
-            >
-              <option value="ALL">Semua Paket Ujian</option>
-              {filteredExamOptions.map((ex) => (
-                <option key={ex.id} value={ex.id}>
-                  {ex.title} ({ex.target_class})
                 </option>
               ))}
             </select>
@@ -629,7 +498,7 @@ export default function GradesAndCorrectionPanel({
                 label: `Belum Tuntas < ${kkmValue} (${statusCounts.failed})`,
                 activeCls: 'bg-rose-600 text-white',
               },
-              ...(gradeClassFilter !== 'ALL' || gradeExamFilter !== 'ALL'
+              ...(gradeClassFilter !== 'ALL'
                 ? [
                     {
                       id: 'NOT_SUBMITTED',
@@ -695,7 +564,7 @@ export default function GradesAndCorrectionPanel({
                     {notSubmittedStudents.length === 0 && (
                       <tr>
                         <td colSpan="5" className="text-center py-8 text-slate-400 text-sm">
-                          Seluruh siswa pada kelas/ujian ini sudah mengumpulkan jawaban.
+                          Seluruh siswa pada kelas ini sudah mengumpulkan jawaban.
                         </td>
                       </tr>
                     )}
@@ -714,7 +583,7 @@ export default function GradesAndCorrectionPanel({
                       <th className="px-4 py-3">Skor Auto / Esai</th>
                       <th className="px-4 py-3">Nilai Akhir (KKM {kkmValue})</th>
                       <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3 text-right">Aksi & Laporan</th>
+                      <th className="px-4 py-3 text-right">Aksi & Koreksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -812,22 +681,7 @@ export default function GradesAndCorrectionPanel({
                                 </span>
                               </div>
 
-                              {/* 3. Tombol Print Rapor PDF */}
-                              <div className="relative group">
-                                <button
-                                  type="button"
-                                  onClick={() => handlePrintStudentReportPDF(sub.student_id)}
-                                  className="p-2 bg-slate-100 hover:bg-slate-700 text-slate-700 hover:text-white rounded-lg transition"
-                                >
-                                  <Printer className="w-4 h-4" />
-                                </button>
-                                <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
-                                  Cetak Rapor PDF
-                                  <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800" />
-                                </span>
-                              </div>
-
-                              {/* 4. Tombol Hapus Data Nilai */}
+                              {/* 3. Tombol Hapus Data Nilai */}
                               <div className="relative group">
                                 <button
                                   type="button"
@@ -863,80 +717,18 @@ export default function GradesAndCorrectionPanel({
               </div>
             </div>
           )}
-
-          {/* PANEL CETAK RAPOR PER SISWA */}
-          <div className="bg-indigo-50/70 border border-indigo-200 p-4 rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div>
-              <h3 className="font-bold text-indigo-950 text-sm flex items-center gap-1.5">
-                <Printer className="w-4 h-4 text-indigo-600" />
-                <span>Cetak Laporan Nilai Ujian Per Siswa (PDF / Print)</span>
-              </h3>
-              <p className="text-xs text-indigo-700 mt-0.5">
-                Pilih kelas dan nama siswa untuk mencetak lembar rapor nilai seluruh mata pelajaran.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={reportClassFilter}
-                onChange={(e) => {
-                  setReportClassFilter(e.target.value);
-                  setReportStudentId('');
-                }}
-                className="px-3 py-2 rounded-xl border border-indigo-300 bg-white text-xs font-bold text-slate-700"
-              >
-                <option value="">-- Pilih Kelas --</option>
-                {[...new Set(users.filter((u) => u.role === 'siswa').map((u) => u.class_name).filter(Boolean))]
-                  .sort()
-                  .map((cls) => (
-                    <option key={cls} value={cls}>
-                      Kelas {cls}
-                    </option>
-                  ))}
-              </select>
-
-              <select
-                value={reportStudentId}
-                onChange={(e) => setReportStudentId(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-indigo-300 bg-white text-xs font-bold text-slate-700 min-w-[180px]"
-              >
-                <option value="">-- Pilih Nama Siswa --</option>
-                {users
-                  .filter(
-                    (u) =>
-                      u.role === 'siswa' &&
-                      (!reportClassFilter || u.class_name === reportClassFilter)
-                  )
-                  .sort((a, b) => a.name.localeCompare(b.name))
-                  .map((stu) => (
-                    <option key={stu.id} value={stu.id}>
-                      {stu.name} ({stu.class_name})
-                    </option>
-                  ))}
-              </select>
-
-              <button
-                type="button"
-                disabled={!reportStudentId}
-                onClick={() => handlePrintStudentReportPDF(reportStudentId)}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm transition"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Cetak / Simpan PDF</span>
-              </button>
-            </div>
-          </div>
         </>
       )}
 
       {/* KONTEN SUB-TAB 2: ANALISIS BUTIR SOAL */}
       {subTab === 'analysis' && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          {gradeExamFilter === 'ALL' ? (
+          {!activeAnalysisExam ? (
             <div className="p-10 text-center space-y-2">
               <BarChart3 className="w-10 h-10 text-indigo-300 mx-auto" />
-              <p className="font-bold text-slate-700 text-sm">Pilih Paket Ujian Terlebih Dahulu</p>
+              <p className="font-bold text-slate-700 text-sm">Pilih Kelas & Mata Pelajaran Terlebih Dahulu</p>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Silakan pilih salah satu paket ujian pada dropdown <b>"3. Filter Paket Ujian"</b> di atas untuk melihat analisis tingkat kesulitan setiap nomor soal.
+                Silakan pilih <b>Filter Kelas</b> dan <b>Filter Mata Pelajaran</b> di atas untuk melihat analisis tingkat kesulitan setiap nomor soal.
               </p>
             </div>
           ) : loadingExamDetail ? (
@@ -946,10 +738,13 @@ export default function GradesAndCorrectionPanel({
             </div>
           ) : itemAnalysisRows.length === 0 ? (
             <div className="p-10 text-center text-xs text-slate-400">
-              Belum ada peserta yang mengumpulkan jawaban pada paket ujian dan filter kelas ini.
+              Belum ada peserta yang mengumpulkan jawaban pada kelas dan mata pelajaran ini.
             </div>
           ) : (
             <div className="overflow-x-auto">
+              <div className="px-4 py-2.5 bg-indigo-50/70 border-b border-indigo-100 text-xs font-bold text-indigo-950">
+                Paket Ujian: {activeAnalysisExam.title} ({activeAnalysisExam.subject} • Kelas {activeAnalysisExam.target_class})
+              </div>
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-slate-600 uppercase border-b border-slate-200">
                   <tr>
