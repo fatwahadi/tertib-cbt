@@ -201,7 +201,7 @@ export default function LiveMonitoringPanel({ exams = [], schedules = [], users 
       submittedCount += 1;
     } else if (sess && sess.status === 'working') {
       const diffSec = (Date.now() - new Date(sess.last_active).getTime()) / 1000;
-      if (diffSec <= 40) workingCount += 1;
+      if (diffSec <= 75) workingCount += 1;
       else idleCount += 1;
     } else {
       notStartedCount += 1;
@@ -361,7 +361,7 @@ export default function LiveMonitoringPanel({ exams = [], schedules = [], users 
                     );
                 } else if (sess && sess.status === 'working') {
                   const diffSec = Math.round((Date.now() - new Date(sess.last_active).getTime()) / 1000);
-                  if (diffSec <= 40) {
+                  if (diffSec <= 75) {
                     liveBadge = (
                       <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700 inline-flex items-center gap-1">
                         <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
