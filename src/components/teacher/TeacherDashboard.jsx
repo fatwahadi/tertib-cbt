@@ -1,4 +1,3 @@
-import GradesAndCorrectionPanel from './GradesAndCorrectionPanel';
 import React, { useState, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import {
@@ -15,6 +14,7 @@ import MathText from '../common/MathText';
 import CloneExamModal from '../shared/CloneExamModal';
 import LiveMonitoringPanel from '../shared/LiveMonitoringPanel';
 import BeritaAcaraAttendancePanel from '../shared/BeritaAcaraAttendancePanel';
+import GradesAndCorrectionPanel from './GradesAndCorrectionPanel';
 
 /**
  * Menghitung distribusi bobot tiap soal agar total seluruh paket soal SELALU pas = 100.
