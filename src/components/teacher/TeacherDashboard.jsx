@@ -686,10 +686,16 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
   const openEssayGradingModal = async (sub) => {
     let examObj = exams.find((e) => e.id === sub.exam_id);
     if (examObj && !Array.isArray(examObj.questions)) {
-      const { data } = await supabase.from('exams').select('*').eq('id', examObj.id).single();
-      if (data) examObj = data;
+      const { data, error } = await supabase.from('exams').select('*').eq('id', examObj.id).single();
+      if (error || !data) {
+        showToast('Gagal memuat butir soal ujian dari server.', 'error');
+        return;
+      }
+      examObj = data;
     }
-    const initialScores = {};
+    const initialScores = {
+      _manual_essay: sub.essay_detail?._manual_essay ?? sub.essay_score ?? 0,
+    };
     examObj?.questions?.forEach((q) => {
       if (q.type === 'ESAI') {
         initialScores[q.id] = sub.essay_detail?.[q.id] ?? 0;
@@ -711,6 +717,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     setSavingEssay(true);
     try {
       const normalizedQs = normalizeQuestionsTo100(exam.questions);
+      const essayQs = normalizedQs.filter((q) => q.type === 'ESAI');
       let totalEssayEarned = 0;
       let totalAutoEarned = 0;
       const normalizedDetail = {};
@@ -727,6 +734,13 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
           totalAutoEarned += calculateAutoQuestionScore(q, sub.answers?.[q.id]);
         }
       });
+
+      if (essayQs.length === 0) {
+        const manualVal = Number(essayScoresInput._manual_essay);
+        const safeManual = Number.isFinite(manualVal) ? Math.min(100, Math.max(0, manualVal)) : 0;
+        totalEssayEarned = safeManual;
+        normalizedDetail._manual_essay = safeManual;
+      }
 
       // Mentok maksimal di angka 100
       const finalScore = Math.min(100, Math.round(totalAutoEarned + totalEssayEarned));
@@ -1995,32 +2009,30 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                       <Edit3 className="w-3.5 h-3.5" />
                       <span>Edit</span>
                     </button>
-
                     <button
-  type="button"
-  onClick={async () => {
-    if (Array.isArray(ex.questions)) {
-      setCloningExam(ex);
-      return;
-    }
-    const { data, error } = await supabase
-      .from('exams')
-      .select('*')
-      .eq('id', ex.id)
-      .single();
-    if (error || !data) {
-      showToast('Gagal memuat butir soal untuk diduplikat.', 'error');
-      return;
-    }
-    setCloningExam(data);
-  }}
-  className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1 transition"
-  title="Duplikat Paket Ujian"
->
-  <Copy className="w-3.5 h-3.5" />
-  <span>Duplikat</span>
-</button>
-                    
+                      type="button"
+                      onClick={async () => {
+                        if (Array.isArray(ex.questions)) {
+                          setCloningExam(ex);
+                          return;
+                        }
+                        const { data, error } = await supabase
+                          .from('exams')
+                          .select('*')
+                          .eq('id', ex.id)
+                          .single();
+                        if (error || !data) {
+                          showToast('Gagal memuat butir soal untuk diduplikat.', 'error');
+                          return;
+                        }
+                        setCloningExam(data);
+                      }}
+                      className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1 transition"
+                      title="Duplikat Paket Ujian"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Duplikat</span>
+                    </button>
                     <button
                       type="button"
                       disabled={deletingExamId === ex.id}
@@ -2395,7 +2407,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                   {filteredGradeSubmissions.map((sub) => {
                     const stu = users.find((u) => u.id === sub.student_id);
                     const ex = exams.find((e) => e.id === sub.exam_id);
-                    const hasEssay = ex?.questions?.some((q) => q.type === 'ESAI');
 
                     return (
                       <tr key={sub.id} className="hover:bg-slate-50">
@@ -2428,15 +2439,14 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                         </td>
                         <td className="px-4 py-3.5 text-right">
                           <div className="inline-flex items-center justify-end gap-1.5">
-                            {hasEssay && (
-                              <button
-                                onClick={() => openEssayGradingModal(sub)}
-                                className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1"
-                              >
-                                <CheckSquare className="w-3.5 h-3.5" />
-                                <span>Koreksi Esai</span>
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => openEssayGradingModal(sub)}
+                              className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1"
+                            >
+                              <CheckSquare className="w-3.5 h-3.5" />
+                              <span>Koreksi Esai</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => handlePrintStudentReportPDF(sub.student_id)}
@@ -2504,9 +2514,37 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4">
-              {gradingSubmission.exam?.questions
-                ?.filter((q) => q.type === 'ESAI')
-                .map((q, i) => (
+              {(() => {
+                const essayQuestions = (gradingSubmission.exam?.questions || []).filter((q) => q.type === 'ESAI');
+                if (essayQuestions.length === 0) {
+                  const maxExtra = Math.max(0, Number((100 - (Number(gradingSubmission.sub?.pg_score) || 0)).toFixed(2)));
+                  return (
+                    <div className="p-4 rounded-2xl border border-amber-200 bg-amber-50/70 space-y-3">
+                      <div className="text-xs text-amber-950 space-y-1">
+                        <p className="font-bold text-sm">Paket ujian ini tidak memiliki soal bertipe Esai.</p>
+                        <p>
+                          Anda tetap dapat memberikan <b>Skor Esai / Nilai Tambahan Manual</b> di bawah ini (Skor Otomatis siswa saat ini: <b>{gradingSubmission.sub?.pg_score ?? 0}</b>).
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between bg-white p-3.5 rounded-xl border border-amber-200">
+                        <label className="text-xs font-bold text-slate-700">
+                          Input Skor Esai / Tambahan (Maks. +{maxExtra} Poin):
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="any"
+                          value={essayScoresInput._manual_essay ?? 0}
+                          onChange={(e) => setEssayScoresInput({ ...essayScoresInput, _manual_essay: e.target.value })}
+                          className="w-24 px-3 py-1.5 rounded-xl border-2 border-indigo-300 font-extrabold text-center text-sm text-indigo-900"
+                        />
+                      </div>
+                    </div>
+                  );
+                }
+
+                return essayQuestions.map((q, i) => (
                   <div key={q.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2.5">
                     <div className="flex justify-between items-start gap-2">
                       <p className="text-xs font-bold text-slate-800">
@@ -2520,7 +2558,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                       <img src={q.image} alt="Gambar Soal Esai" className="max-h-36 rounded-lg border border-slate-200 object-contain" />
                     )}
                     <div className="bg-white p-3 rounded-xl border border-slate-200 text-sm text-slate-700 whitespace-pre-wrap">
-                      {gradingSubmission.answers?.[q.id] || <em className="text-slate-400">Tidak dijawab oleh siswa</em>}
+                      {gradingSubmission.sub?.answers?.[q.id] || <em className="text-slate-400">Tidak dijawab oleh siswa</em>}
                     </div>
                     <div className="flex items-center justify-end gap-2 pt-1">
                       <label className="text-xs font-bold text-slate-600">Beri Skor (0 - {q.points}):</label>
@@ -2535,7 +2573,8 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                       />
                     </div>
                   </div>
-                ))}
+                ));
+              })()}
             </div>
 
             <div className="p-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
