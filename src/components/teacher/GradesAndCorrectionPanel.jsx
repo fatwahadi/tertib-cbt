@@ -130,9 +130,7 @@ export default function GradesAndCorrectionPanel({
     let passed = 0;
     let failed = 0;
     baseFilteredSubmissions.forEach((sub) => {
-      const ex = exams.find((e) => e.id === sub.exam_id);
-      const hasEssay = ex?.questions?.some((q) => q.type === 'ESAI');
-      if (hasEssay && !sub.is_essay_graded) pendingEssay += 1;
+      if (!sub.is_essay_graded) pendingEssay += 1;
       if ((Number(sub.total_score) || 0) >= Number(kkmValue)) passed += 1;
       else failed += 1;
     });
@@ -143,18 +141,16 @@ export default function GradesAndCorrectionPanel({
       failed,
       notSubmitted: notSubmittedStudents.length,
     };
-  }, [baseFilteredSubmissions, exams, kkmValue, notSubmittedStudents]);
+  }, [baseFilteredSubmissions, kkmValue, notSubmittedStudents]);
 
   // Daftar submission akhir setelah filter status cepat
   const finalFilteredSubmissions = useMemo(() => {
     if (statusFilter === 'NOT_SUBMITTED') return [];
     return baseFilteredSubmissions
       .filter((sub) => {
-        const ex = exams.find((e) => e.id === sub.exam_id);
-        const hasEssay = ex?.questions?.some((q) => q.type === 'ESAI');
         const score = Number(sub.total_score) || 0;
 
-        if (statusFilter === 'PENDING_ESSAY') return hasEssay && !sub.is_essay_graded;
+        if (statusFilter === 'PENDING_ESSAY') return !sub.is_essay_graded;
         if (statusFilter === 'PASSED') return score >= Number(kkmValue);
         if (statusFilter === 'FAILED') return score < Number(kkmValue);
         return true;
@@ -166,7 +162,7 @@ export default function GradesAndCorrectionPanel({
         if (clsCmp !== 0) return clsCmp;
         return (stuA?.name || '').localeCompare(stuB?.name || '');
       });
-  }, [baseFilteredSubmissions, statusFilter, exams, kkmValue, users]);
+  }, [baseFilteredSubmissions, statusFilter, kkmValue, users]);
 
   // Buka Modal Detail Per Orangan
   const handleOpenStudentDetail = async (sub) => {
@@ -497,7 +493,7 @@ export default function GradesAndCorrectionPanel({
           <div>
             <h2 className="font-bold text-slate-800 text-sm">Rekap Nilai, Evaluasi Jawaban & Koreksi</h2>
             <p className="text-xs text-slate-500">
-              Filter per kelas & mata pelajaran, klik <b>Detail Jawaban</b> untuk melihat butir soal benar/salah tiap siswa.
+              Filter per kelas & mata pelajaran, arahkan kursor pada ikon aksi untuk melihat fungsi masing-masing tombol.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -708,8 +704,8 @@ export default function GradesAndCorrectionPanel({
               </div>
             </div>
           ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-visible">
+              <div className="overflow-x-auto pt-2">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
                     <tr>
@@ -718,14 +714,13 @@ export default function GradesAndCorrectionPanel({
                       <th className="px-4 py-3">Skor Auto / Esai</th>
                       <th className="px-4 py-3">Nilai Akhir (KKM {kkmValue})</th>
                       <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3 text-right">Detail Jawaban & Koreksi</th>
+                      <th className="px-4 py-3 text-right">Aksi & Laporan</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {finalFilteredSubmissions.map((sub) => {
                       const stu = users.find((u) => u.id === sub.student_id);
                       const ex = exams.find((e) => e.id === sub.exam_id);
-                      const hasEssay = ex?.questions?.some((q) => q.type === 'ESAI');
                       const score = Number(sub.total_score) || 0;
                       const isPassed = score >= Number(kkmValue);
 
@@ -774,64 +769,83 @@ export default function GradesAndCorrectionPanel({
                               <span className="px-2 py-0.5 bg-rose-100 text-rose-700 rounded-full text-[11px] font-bold">
                                 Dihentikan ({sub.violations?.length || 3}x)
                               </span>
-                            ) : sub.is_essay_graded || !hasEssay ? (
+                            ) : sub.is_essay_graded ? (
                               <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-bold">
                                 Final
                               </span>
                             ) : (
                               <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full text-[11px] font-bold">
-                                Esai Belum Dikoreksi
+                                Sementara (Esai Belum)
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3.5 text-right">
-                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                              {/* TOMBOL UTAMA BARU: LIHAT DETAIL SOAL BENAR / SALAH PER SISWA */}
-                              <button
-                                type="button"
-                                disabled={loadingExamDetail}
-                                onClick={() => handleOpenStudentDetail(sub)}
-                                className="px-2.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1 transition"
-                                title="Lihat Seluruh Soal & Jawaban Benar/Salah Siswa Ini"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                                <span>Detail Jawaban</span>
-                              </button>
-
-                              {/* TOMBOL KOREKSI ESAI LAMA (TETAP DIPERTAHANKAN) */}
-                              {hasEssay && (
+                          <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {/* 1. Tombol Koreksi Esai */}
+                              <div className="relative group">
                                 <button
                                   type="button"
                                   onClick={() => openEssayGradingModal(sub)}
-                                  className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1"
+                                  className="p-2 bg-indigo-50 hover:bg-indigo-600 text-indigo-600 hover:text-white rounded-lg transition"
                                 >
-                                  <CheckSquare className="w-3.5 h-3.5" />
-                                  <span>Koreksi Esai</span>
+                                  <CheckSquare className="w-4 h-4" />
                                 </button>
-                              )}
+                                <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
+                                  Koreksi Esai
+                                  <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800" />
+                                </span>
+                              </div>
 
-                              <button
-                                type="button"
-                                onClick={() => handlePrintStudentReportPDF(sub.student_id)}
-                                title="Cetak PDF Rapor Nilai Siswa Ini"
-                                className="p-1.5 bg-slate-100 hover:bg-indigo-100 text-slate-700 hover:text-indigo-700 rounded-lg transition"
-                              >
-                                <Printer className="w-4 h-4" />
-                              </button>
+                              {/* 2. Tombol Lihat Detail Jawaban */}
+                              <div className="relative group">
+                                <button
+                                  type="button"
+                                  disabled={loadingExamDetail}
+                                  onClick={() => handleOpenStudentDetail(sub)}
+                                  className="p-2 bg-sky-50 hover:bg-sky-600 text-sky-600 hover:text-white rounded-lg transition disabled:opacity-50"
+                                >
+                                  <Eye className="w-4 h-4" />
+                                </button>
+                                <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
+                                  Detail Jawaban
+                                  <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800" />
+                                </span>
+                              </div>
 
-                              <button
-                                type="button"
-                                disabled={deletingSubId === sub.id}
-                                onClick={() => handleDeleteSubmission(sub.id, stu?.name || 'Siswa')}
-                                title="Hapus Data Nilai Ini"
-                                className="p-1.5 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white rounded-lg transition disabled:opacity-50"
-                              >
-                                {deletingSubId === sub.id ? (
-                                  <RefreshCw className="w-4 h-4 animate-spin" />
-                                ) : (
-                                  <Trash2 className="w-4 h-4" />
-                                )}
-                              </button>
+                              {/* 3. Tombol Print Rapor PDF */}
+                              <div className="relative group">
+                                <button
+                                  type="button"
+                                  onClick={() => handlePrintStudentReportPDF(sub.student_id)}
+                                  className="p-2 bg-slate-100 hover:bg-slate-700 text-slate-700 hover:text-white rounded-lg transition"
+                                >
+                                  <Printer className="w-4 h-4" />
+                                </button>
+                                <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
+                                  Cetak Rapor PDF
+                                  <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800" />
+                                </span>
+                              </div>
+
+                              {/* 4. Tombol Hapus Data Nilai */}
+                              <div className="relative group">
+                                <button
+                                  type="button"
+                                  disabled={deletingSubId === sub.id}
+                                  onClick={() => handleDeleteSubmission(sub.id, stu?.name || 'Siswa')}
+                                  className="p-2 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white rounded-lg transition disabled:opacity-50"
+                                >
+                                  {deletingSubId === sub.id ? (
+                                    <RefreshCw className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <Trash2 className="w-4 h-4" />
+                                  )}
+                                </button>
+                                <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full right-0 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
+                                  Hapus Nilai
+                                  <span className="absolute top-full right-3 border-4 border-transparent border-t-slate-800" />
+                                </span>
+                              </div>
                             </div>
                           </td>
                         </tr>
