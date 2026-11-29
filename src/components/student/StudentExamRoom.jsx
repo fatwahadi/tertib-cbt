@@ -80,15 +80,23 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
 
         const { error } = await supabase
           .from('exam_sessions')
-          .update({
-            answers: latestAnswers,
-            answered_count: answeredCount,
-            remaining_seconds: latestSeconds,
-            status: 'working',
-            last_active: new Date().toISOString(),
-          })
-          .eq('exam_id', exam.id)
-          .eq('student_id', student.id);
+          .upsert(
+            [
+              {
+                exam_id: exam.id,
+                student_id: student.id,
+                student_name: student.name,
+                class_name: student.class_name,
+                answers: latestAnswers,
+                answered_count: answeredCount,
+                total_questions: (exam.questions || []).length,
+                remaining_seconds: latestSeconds,
+                status: 'working',
+                last_active: new Date().toISOString(),
+              },
+            ],
+            { onConflict: 'exam_id,student_id' }
+          );
 
         if (error) {
           setSaveStatus('error');
@@ -103,12 +111,68 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
   );
 
   useEffect(() => {
-    setSessionReady(true);
-  }, []);
+    let isMounted = true;
+    const initLiveSession = async () => {
+      try {
+        const { data: existing } = await supabase
+          .from('exam_sessions')
+          .select('id, extra_minutes, remaining_seconds, answers')
+          .eq('exam_id', exam.id)
+          .eq('student_id', student.id)
+          .maybeSingle();
+
+        const initialSeconds =
+          existing && Number(existing.remaining_seconds) > 0
+            ? Number(existing.remaining_seconds)
+            : (Number(exam.duration_minutes) || 60) * 60;
+
+        if (existing && Number(existing.extra_minutes) > 0) {
+          extraMinutesRef.current = Number(existing.extra_minutes);
+        }
+
+        if (existing && existing.answers && Object.keys(existing.answers).length > 0 && Object.keys(answersRef.current).length === 0) {
+          setAnswers(existing.answers);
+          answersRef.current = existing.answers;
+        }
+
+        setTimeLeft(initialSeconds);
+        timeLeftRef.current = initialSeconds;
+
+        await supabase.from('exam_sessions').upsert(
+          [
+            {
+              exam_id: exam.id,
+              student_id: student.id,
+              student_name: student.name,
+              class_name: student.class_name,
+              answers: existing?.answers || answersRef.current || {},
+              answered_count: countAnswered(existing?.answers || answersRef.current || {}),
+              total_questions: (exam.questions || []).length,
+              remaining_seconds: initialSeconds,
+              extra_minutes: Number(existing?.extra_minutes) || 0,
+              status: 'working',
+              started_at: new Date().toISOString(),
+              last_active: new Date().toISOString(),
+            },
+          ],
+          { onConflict: 'exam_id,student_id' }
+        );
+      } catch (err) {
+        console.error('Gagal inisialisasi sesi live:', err);
+      } finally {
+        if (isMounted) setSessionReady(true);
+      }
+    };
+
+    initLiveSession();
+    return () => {
+      isMounted = false;
+    };
+  }, [exam.id, exam.duration_minutes, exam.questions, student.id, student.name, student.class_name, countAnswered]);
 
   useEffect(() => {
     if (!sessionReady) return;
-    const jitterMs = 45000 + Math.floor(Math.random() * 10000);
+    const jitterMs = 25000 + Math.floor(Math.random() * 5000);
 
     const heartbeat = setInterval(async () => {
       if (isFinishedRef.current) return;
@@ -133,12 +197,20 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
 
         await supabase
           .from('exam_sessions')
-          .update({
-            remaining_seconds: currentSecs,
-            last_active: new Date().toISOString(),
-          })
-          .eq('exam_id', exam.id)
-          .eq('student_id', student.id);
+          .upsert(
+            [
+              {
+                exam_id: exam.id,
+                student_id: student.id,
+                student_name: student.name,
+                class_name: student.class_name,
+                remaining_seconds: currentSecs,
+                status: 'working',
+                last_active: new Date().toISOString(),
+              },
+            ],
+            { onConflict: 'exam_id,student_id' }
+          );
       } catch (e) {}
     }, jitterMs);
 
