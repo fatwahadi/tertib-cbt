@@ -1995,15 +1995,32 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                       <Edit3 className="w-3.5 h-3.5" />
                       <span>Edit</span>
                     </button>
+
                     <button
-                      type="button"
-                      onClick={() => setCloningExam(ex)}
-                      className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1 transition"
-                      title="Duplikat Paket Ujian"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Duplikat</span>
-                    </button>
+  type="button"
+  onClick={async () => {
+    if (Array.isArray(ex.questions)) {
+      setCloningExam(ex);
+      return;
+    }
+    const { data, error } = await supabase
+      .from('exams')
+      .select('*')
+      .eq('id', ex.id)
+      .single();
+    if (error || !data) {
+      showToast('Gagal memuat butir soal untuk diduplikat.', 'error');
+      return;
+    }
+    setCloningExam(data);
+  }}
+  className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1 transition"
+  title="Duplikat Paket Ujian"
+>
+  <Copy className="w-3.5 h-3.5" />
+  <span>Duplikat</span>
+</button>
+                    
                     <button
                       type="button"
                       disabled={deletingExamId === ex.id}
