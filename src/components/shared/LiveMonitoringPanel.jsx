@@ -3,7 +3,15 @@ import { Activity, RefreshCw, PlusCircle, WifiOff, RotateCcw } from 'lucide-reac
 import { supabase } from '../../lib/supabase';
 import LiveMonitoringExamSelector from '../common/LiveMonitoringExamSelector';
 
-export default function LiveMonitoringPanel({ exams = [], schedules = [], users = [], submissions = [], currentUser, refreshData, showToast }) {
+export default function LiveMonitoringPanel({
+  exams = [],
+  schedules = [],
+  users = [],
+  submissions = [],
+  currentUser,
+  refreshData,
+  showToast,
+}) {
   const [selectedExamId, setSelectedExamId] = useState(exams[0]?.id || '');
   const [sessions, setSessions] = useState([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
@@ -16,7 +24,7 @@ export default function LiveMonitoringPanel({ exams = [], schedules = [], users 
     }
   }, [exams, selectedExamId]);
 
-  const activeExam = exams.find((e) => e.id === selectedExamId);
+  const activeExam = exams.find((e) => String(e.id) === String(selectedExamId));
 
   const fetchSessions = useCallback(async () => {
     if (!selectedExamId) return;
@@ -24,10 +32,22 @@ export default function LiveMonitoringPanel({ exams = [], schedules = [], users 
     try {
       const { data, error } = await supabase
         .from('exam_sessions')
-        .select('id, exam_id, student_id, student_name, class_name, answered_count, total_questions, remaining_seconds, extra_minutes, status, last_active, started_at')
+        .select(
+          'id, exam_id, student_id, student_name, class_name, answered_count, total_questions, remaining_seconds, extra_minutes, status, last_active, started_at'
+        )
         .eq('exam_id', selectedExamId);
+
       if (!error && data) {
-        setSessions(data);
+        // Jika karena suatu hal ada duplikat baris siswa, ambil yang last_active-nya paling baru
+        const latestByStudent = {};
+        data.forEach((row) => {
+          const key = String(row.student_id);
+          const prev = latestByStudent[key];
+          if (!prev || new Date(row.last_active || 0) >= new Date(prev.last_active || 0)) {
+            latestByStudent[key] = row;
+          }
+        });
+        setSessions(Object.values(latestByStudent));
       }
     } catch (err) {
       console.error('Gagal mengambil sesi live:', err);
@@ -40,7 +60,7 @@ export default function LiveMonitoringPanel({ exams = [], schedules = [], users 
     fetchSessions();
     const interval = setInterval(() => {
       fetchSessions();
-    }, 10000); // Auto-refresh setiap 10 detik
+    }, 8000); // Auto-refresh setiap 8 detik
     return () => clearInterval(interval);
   }, [fetchSessions]);
 
@@ -49,12 +69,13 @@ export default function LiveMonitoringPanel({ exams = [], schedules = [], users 
         .filter(
           (u) =>
             u.role === 'siswa' &&
-            u.class_name?.toUpperCase() === activeExam.target_class?.toUpperCase()
+            String(u.class_name || '').trim().toUpperCase() ===
+              String(activeExam.target_class || '').trim().toUpperCase()
         )
-        .sort((a, b) => a.name.localeCompare(b.name))
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
     : [];
 
-  const examSubmissions = submissions.filter((s) => s.exam_id === selectedExamId);
+  const examSubmissions = submissions.filter((s) => String(s.exam_id) === String(selectedExamId));
 
   const handleAddTimeStudent = async (stu, minutesToAdd) => {
     if (!activeExam || !minutesToAdd || Number(minutesToAdd) <= 0) return;
@@ -62,7 +83,7 @@ export default function LiveMonitoringPanel({ exams = [], schedules = [], users 
     setUpdatingTimeId(stu.id);
 
     try {
-      const existingSession = sessions.find((s) => s.student_id === stu.id);
+      const existingSession = sessions.find((s) => String(s.student_id) === String(stu.id));
       if (existingSession) {
         const nextExtra = (Number(existingSession.extra_minutes) || 0) + mins;
         const nextRemaining = (Number(existingSession.remaining_seconds) || 0) + mins * 60;
@@ -82,24 +103,21 @@ export default function LiveMonitoringPanel({ exams = [], schedules = [], users 
         }
       } else {
         const baseSecs = (Number(activeExam.duration_minutes) || 60) * 60 + mins * 60;
-        const { error } = await supabase.from('exam_sessions').upsert(
-          [
-            {
-              exam_id: activeExam.id,
-              student_id: stu.id,
-              student_name: stu.name,
-              class_name: stu.class_name,
-              answers: {},
-              answered_count: 0,
-              total_questions: activeExam.questions?.length || 0,
-              remaining_seconds: baseSecs,
-              extra_minutes: mins,
-              status: 'working',
-              last_active: new Date().toISOString(),
-            },
-          ],
-          { onConflict: 'exam_id,student_id' }
-        );
+        const { error } = await supabase.from('exam_sessions').insert([
+          {
+            exam_id: activeExam.id,
+            student_id: stu.id,
+            student_name: stu.name,
+            class_name: stu.class_name,
+            answers: {},
+            answered_count: 0,
+            total_questions: activeExam.questions?.length || 0,
+            remaining_seconds: baseSecs,
+            extra_minutes: mins,
+            status: 'working',
+            last_active: new Date().toISOString(),
+          },
+        ]);
 
         if (error) {
           showToast(`Gagal menyiapkan tambahan waktu: ${error.message}`, 'error');
@@ -194,14 +212,15 @@ export default function LiveMonitoringPanel({ exams = [], schedules = [], users 
   let notStartedCount = 0;
 
   targetStudents.forEach((stu) => {
-    const sub = examSubmissions.find((s) => s.student_id === stu.id);
-    const sess = sessions.find((s) => s.student_id === stu.id);
+    const sub = examSubmissions.find((s) => String(s.student_id) === String(stu.id));
+    const sess = sessions.find((s) => String(s.student_id) === String(stu.id));
+    const isFinished = sub && !(sub.status === 'terminated' && sub.allow_retake);
 
-    if (sub && !(sub.status === 'terminated' && sub.allow_retake)) {
+    if (isFinished) {
       submittedCount += 1;
-    } else if (sess && sess.status === 'working') {
-      const diffSec = (Date.now() - new Date(sess.last_active).getTime()) / 1000;
-      if (diffSec <= 75) workingCount += 1;
+    } else if (sess) {
+      const diffSec = (Date.now() - new Date(sess.last_active || 0).getTime()) / 1000;
+      if (diffSec <= 110) workingCount += 1;
       else idleCount += 1;
     } else {
       notStartedCount += 1;
@@ -220,7 +239,7 @@ export default function LiveMonitoringPanel({ exams = [], schedules = [], users 
               <div className="flex items-center gap-2">
                 <h2 className="font-bold text-slate-800 text-base">Live Monitoring & Tambahan Waktu</h2>
                 <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-extrabold rounded-full uppercase animate-pulse">
-                  LIVE 10s
+                  LIVE 8s
                 </span>
               </div>
               <p className="text-xs text-slate-500">
@@ -335,8 +354,8 @@ export default function LiveMonitoringPanel({ exams = [], schedules = [], users 
             </thead>
             <tbody className="divide-y divide-slate-100">
               {targetStudents.map((stu, idx) => {
-                const sub = examSubmissions.find((s) => s.student_id === stu.id);
-                const sess = sessions.find((s) => s.student_id === stu.id);
+                const sub = examSubmissions.find((s) => String(s.student_id) === String(stu.id));
+                const sess = sessions.find((s) => String(s.student_id) === String(stu.id));
                 const totalQ = activeExam?.questions?.length || sess?.total_questions || 0;
                 const answeredQ = sess?.answered_count || 0;
                 const pct = totalQ > 0 ? Math.min(100, Math.round((answeredQ / totalQ) * 100)) : 0;
@@ -359,9 +378,12 @@ export default function LiveMonitoringPanel({ exams = [], schedules = [], users 
                         ✅ Selesai (Nilai: {sub.total_score})
                       </span>
                     );
-                } else if (sess && sess.status === 'working') {
-                  const diffSec = Math.round((Date.now() - new Date(sess.last_active).getTime()) / 1000);
-                  if (diffSec <= 75) {
+                } else if (sess) {
+                  const diffSec = Math.max(
+                    0,
+                    Math.round((Date.now() - new Date(sess.last_active || 0).getTime()) / 1000)
+                  );
+                  if (diffSec <= 110) {
                     liveBadge = (
                       <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700 inline-flex items-center gap-1">
                         <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
