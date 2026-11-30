@@ -27,7 +27,7 @@ export default function AdminDashboard({
 }) {
   const [tab, setTab] = useState('users'); // users | schedules | tokens | retakes | grades | live | berita_acara
 
-  // State Kelola Akun
+  // State Kelola Akun (WAJIB pilih Role terlebih dahulu: '')
   const [form, setForm] = useState({
     name: '',
     username: '',
@@ -44,7 +44,7 @@ export default function AdminDashboard({
   const [selectedUserIds, setSelectedUserIds] = useState([]);
   const [bulkDeletingUsers, setBulkDeletingUsers] = useState(false);
 
-  const [roleFilter, setRoleFilter] = useState('ALL');
+  const [roleFilter, setRoleFilter] = useState('');
   const [classFilter, setClassFilter] = useState('ALL');
   const [searchUser, setSearchUser] = useState('');
   const [examCardModal, setExamCardModal] = useState(null);
@@ -52,8 +52,6 @@ export default function AdminDashboard({
   const availableClasses = [
     ...new Set(users.filter((u) => u.role === 'siswa').map((u) => u.class_name).filter(Boolean)),
   ].sort();
-
-  const availableSubjects = [...new Set(exams.map((e) => e.subject).filter(Boolean))].sort();
 
   // ==================== MASTER PENGATURAN JADWAL (KELAS-RUANG & JAM DEFAULT) ====================
   const [showMasterConfig, setShowMasterConfig] = useState(false);
@@ -136,12 +134,13 @@ export default function AdminDashboard({
     }));
   };
 
-  // State Jadwal Ujian Berbasis Sesi & Sub-Sesi
+  // State Jadwal Ujian Berbasis Sesi & Sub-Sesi (WAJIB pilih Tanggal terlebih dahulu: '')
   const [editingScheduleId, setEditingScheduleId] = useState(null);
   const [scheduleDate, setScheduleDate] = useState('');
   const [sessionGroups, setSessionGroups] = useState(() => buildGroupsFromMaster());
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [deletingScheduleId, setDeletingScheduleId] = useState(null);
+  const [scheduleViewDateFilter, setScheduleViewDateFilter] = useState('');
 
   // Perbarui template form jadwal baru otomatis ketika Master berubah (selama tidak sedang mode edit)
   useEffect(() => {
@@ -151,12 +150,12 @@ export default function AdminDashboard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [masterClassRooms, masterSessionTemplates]);
 
-  // State Token & Paket Soal (Tabel + Filter Waktu Diujikan + Print PDF)
+  // State Token & Paket Soal (WAJIB pilih Tanggal Diujikan atau Kelas terlebih dahulu: '')
   const [cloningExam, setCloningExam] = useState(null);
   const [deletingExamId, setDeletingExamId] = useState(null);
-  const [tokenDateFilter, setTokenDateFilter] = useState('ALL');
+  const [tokenDateFilter, setTokenDateFilter] = useState('');
   const [tokenSessionFilter, setTokenSessionFilter] = useState('ALL');
-  const [tokenClassFilter, setTokenClassFilter] = useState('ALL');
+  const [tokenClassFilter, setTokenClassFilter] = useState('');
 
   // State Izin Ulang Ujian (WAJIB pilih kelas terlebih dahulu: '')
   const [retakeClassFilter, setRetakeClassFilter] = useState('');
@@ -255,7 +254,9 @@ export default function AdminDashboard({
     });
   };
 
-  // ==================== KELOLA AKUN ====================
+  // ==================== KELOLA AKUN (WAJIB PILIH ROLE / FILTER) ====================
+  const isUserFilterSelected = Boolean(roleFilter);
+
   const handleSaveUser = async (e) => {
     e.preventDefault();
     if (submittingUser) return;
@@ -284,6 +285,10 @@ export default function AdminDashboard({
         showToast(`Gagal menyimpan akun: ${error.message}`, 'error');
       } else {
         showToast(editingUserId ? 'Data akun berhasil diperbarui!' : 'Akun baru berhasil ditambahkan!');
+        setRoleFilter(payload.role);
+        if (payload.role === 'siswa' && payload.class_name) {
+          setClassFilter(payload.class_name);
+        }
         setEditingUserId(null);
         setForm({ name: '', username: '', password: '', role: 'siswa', class_name: '', exam_number: '' });
         await refreshData();
@@ -496,18 +501,20 @@ export default function AdminDashboard({
     }
   };
 
-  const filteredUsers = users.filter((u) => {
-    if (roleFilter !== 'ALL' && u.role !== roleFilter) return false;
-    if (classFilter !== 'ALL' && u.class_name !== classFilter) return false;
-    if (searchUser.trim()) {
-      const q = searchUser.toLowerCase();
-      const matchName = u.name?.toLowerCase().includes(q);
-      const matchUser = u.username?.toLowerCase().includes(q);
-      const matchExamNum = u.exam_number?.toLowerCase().includes(q);
-      if (!matchName && !matchUser && !matchExamNum) return false;
-    }
-    return true;
-  });
+  const filteredUsers = isUserFilterSelected
+    ? users.filter((u) => {
+        if (roleFilter !== 'ALL' && u.role !== roleFilter) return false;
+        if (roleFilter === 'siswa' && classFilter !== 'ALL' && u.class_name !== classFilter) return false;
+        if (searchUser.trim()) {
+          const q = searchUser.toLowerCase();
+          const matchName = u.name?.toLowerCase().includes(q);
+          const matchUser = u.username?.toLowerCase().includes(q);
+          const matchExamNum = u.exam_number?.toLowerCase().includes(q);
+          if (!matchName && !matchUser && !matchExamNum) return false;
+        }
+        return true;
+      })
+    : [];
 
   const allFilteredSelected =
     filteredUsers.length > 0 && filteredUsers.every((u) => selectedUserIds.includes(u.id));
@@ -600,7 +607,19 @@ export default function AdminDashboard({
     persistMasterConfig(masterClassRooms, updated);
   };
 
-  // ==================== JADWAL UJIAN (SESI + SUB-SESI) ====================
+  // ==================== JADWAL UJIAN (SESI + SUB-SESI + WAJIB PILIH TANGGAL) ====================
+  const availableScheduleDates = [
+    ...new Set(schedules.map((s) => s.exam_date).filter(Boolean)),
+  ].sort();
+
+  const isScheduleDateFilterSelected = Boolean(scheduleViewDateFilter);
+
+  const displayedSchedules = isScheduleDateFilterSelected
+    ? schedules.filter((sch) =>
+        scheduleViewDateFilter === 'ALL' ? true : sch.exam_date === scheduleViewDateFilter
+      )
+    : [];
+
   const resetScheduleForm = () => {
     setEditingScheduleId(null);
     setScheduleDate('');
@@ -752,6 +771,7 @@ export default function AdminDashboard({
     }
     setSavingSchedule(true);
     try {
+      const savedDate = scheduleDate;
       const flattenedSlots = sessionGroups.flatMap((grp, sIdx) =>
         grp.items.map((it) => ({
           session: sIdx + 1,
@@ -765,7 +785,7 @@ export default function AdminDashboard({
       );
 
       const payload = {
-        exam_date: scheduleDate,
+        exam_date: savedDate,
         sessions_per_day: sessionGroups.length,
         slots: flattenedSlots,
       };
@@ -783,6 +803,7 @@ export default function AdminDashboard({
         showToast(`Gagal menyimpan jadwal: ${error.message}`, 'error');
       } else {
         showToast(editingScheduleId ? 'Jadwal ujian berhasil diperbarui!' : 'Jadwal ujian berhasil disimpan!');
+        setScheduleViewDateFilter(savedDate);
         resetScheduleForm();
         await refreshData();
       }
@@ -1059,7 +1080,7 @@ export default function AdminDashboard({
     printWindow.document.close();
   };
 
-  // ==================== TOKEN & PAKET SOAL (TABEL + FILTER WAKTU + PDF) ====================
+  // ==================== TOKEN & PAKET SOAL (WAJIB PILIH TANGGAL ATAU KELAS) ====================
   const getExamScheduleMatch = (ex) => {
     const subjLower = String(ex.subject || '').trim().toLowerCase();
     const clsUpper = String(ex.target_class || '').trim().toUpperCase();
@@ -1093,33 +1114,51 @@ export default function AdminDashboard({
     ...new Set(schedules.map((s) => s.exam_date).filter(Boolean)),
   ].sort();
 
+  const availableTokenClasses = [
+    ...new Set(exams.map((e) => e.target_class).filter(Boolean)),
+  ].sort();
+
   const availableTokenSessions = [
     ...new Set(
-      schedules.flatMap((s) =>
-        (s.slots || []).map((sl, i) => `Sesi ${sl.session || i + 1} (${sl.start_time || '-'} - ${sl.end_time || '-'})`)
-      )
+      schedules
+        .filter((s) => !tokenDateFilter || tokenDateFilter === 'ALL' || s.exam_date === tokenDateFilter)
+        .flatMap((s) =>
+          (s.slots || []).map(
+            (sl, i) => `Sesi ${sl.session || i + 1} (${sl.start_time || '-'} - ${sl.end_time || '-'})`
+          )
+        )
     ),
   ];
 
-  const filteredTokenExams = enrichedExams.filter((ex) => {
-    if (tokenClassFilter !== 'ALL' && ex.target_class !== tokenClassFilter) return false;
-    if (tokenDateFilter !== 'ALL') {
-      if (tokenDateFilter === 'UNSCHEDULED') {
-        if (ex.scheduleMatch) return false;
-      } else if (ex.scheduleMatch?.exam_date !== tokenDateFilter) {
-        return false;
-      }
-    }
-    if (tokenSessionFilter !== 'ALL') {
-      const slotLabel = ex.scheduleMatch
-        ? `Sesi ${ex.scheduleMatch.session} (${ex.scheduleMatch.start_time} - ${ex.scheduleMatch.end_time})`
-        : '';
-      if (slotLabel !== tokenSessionFilter) return false;
-    }
-    return true;
-  });
+  const isTokenFilterSelected = Boolean(tokenDateFilter || tokenClassFilter);
+
+  const filteredTokenExams = isTokenFilterSelected
+    ? enrichedExams.filter((ex) => {
+        if (tokenClassFilter && tokenClassFilter !== 'ALL' && ex.target_class !== tokenClassFilter) {
+          return false;
+        }
+        if (tokenDateFilter && tokenDateFilter !== 'ALL') {
+          if (tokenDateFilter === 'UNSCHEDULED') {
+            if (ex.scheduleMatch) return false;
+          } else if (ex.scheduleMatch?.exam_date !== tokenDateFilter) {
+            return false;
+          }
+        }
+        if (tokenSessionFilter !== 'ALL') {
+          const slotLabel = ex.scheduleMatch
+            ? `Sesi ${ex.scheduleMatch.session} (${ex.scheduleMatch.start_time} - ${ex.scheduleMatch.end_time})`
+            : '';
+          if (slotLabel !== tokenSessionFilter) return false;
+        }
+        return true;
+      })
+    : [];
 
   const handlePrintTokenListPDF = () => {
+    if (!isTokenFilterSelected) {
+      showToast('Silakan pilih tanggal diujikan atau kelas terlebih dahulu sebelum mencetak PDF.', 'error');
+      return;
+    }
     if (filteredTokenExams.length === 0) {
       showToast('Tidak ada daftar paket soal / token pada filter saat ini untuk dicetak.', 'error');
       return;
@@ -1564,7 +1603,7 @@ export default function AdminDashboard({
         <TabButton active={tab === 'berita_acara'} onClick={() => setTab('berita_acara')} icon={<FileText className="w-4 h-4" />} label="Berita Acara & Absensi" />
       </div>
 
-      {/* TAB 1: KELOLA AKUN */}
+      {/* TAB 1: KELOLA AKUN (WAJIB PILIH ROLE / KELAS TERLEBIH DAHULU) */}
       {tab === 'users' && (
         <div className="space-y-6">
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
@@ -1745,248 +1784,284 @@ export default function AdminDashboard({
             </div>
           </div>
 
-          {/* Filter, Hapus Massal Terpilih & Cetak Kartu Ujian */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={roleFilter}
-                onChange={(e) => setRoleFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
-              >
-                <option value="ALL">Semua Role ({users.length})</option>
-                <option value="siswa">Siswa</option>
-                <option value="guru">Guru</option>
-                <option value="kepsek">Kepala Sekolah</option>
-                <option value="admin">Admin</option>
-              </select>
-
-              <select
-                value={classFilter}
-                onChange={(e) => setClassFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
-              >
-                <option value="ALL">Semua Kelas</option>
-                {availableClasses.map((cls) => (
-                  <option key={cls} value={cls}>
-                    Kelas {cls}
-                  </option>
-                ))}
-              </select>
-
-              <input
-                type="text"
-                value={searchUser}
-                onChange={(e) => setSearchUser(e.target.value)}
-                placeholder="Cari nama / NISN / no. peserta..."
-                className="px-3 py-2 rounded-xl border border-slate-300 text-xs w-52"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {selectedUserIds.length > 0 && (
-                <button
-                  type="button"
-                  disabled={bulkDeletingUsers}
-                  onClick={handleBulkDeleteUsers}
-                  className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 disabled:bg-rose-400 text-white text-xs font-extrabold rounded-xl inline-flex items-center gap-1.5 shadow-sm"
+          {/* Filter Wajib Pilih Role / Kelas Terlebih Dahulu */}
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={roleFilter}
+                  onChange={(e) => {
+                    setRoleFilter(e.target.value);
+                    setClassFilter('ALL');
+                    setSelectedUserIds([]);
+                  }}
+                  className={`px-3 py-2 rounded-xl border text-xs font-bold outline-none transition ${
+                    !isUserFilterSelected
+                      ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-200 text-slate-800'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
                 >
-                  {bulkDeletingUsers ? (
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="w-4 h-4" />
-                  )}
-                  <span>
-                    {bulkDeletingUsers
-                      ? 'Menghapus Terpilih...'
-                      : `Hapus Terpilih (${selectedUserIds.length})`}
-                  </span>
-                </button>
-              )}
+                  <option value="">-- Pilih Role Akun Terlebih Dahulu --</option>
+                  <option value="siswa">Siswa ({users.filter((u) => u.role === 'siswa').length})</option>
+                  <option value="guru">Guru ({users.filter((u) => u.role === 'guru').length})</option>
+                  <option value="kepsek">Kepala Sekolah ({users.filter((u) => u.role === 'kepsek').length})</option>
+                  <option value="admin">Admin ({users.filter((u) => u.role === 'admin').length})</option>
+                  <option value="ALL">Tampilkan Semua Role ({users.length})</option>
+                </select>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const targetStudents = filteredUsers.filter((u) => u.role === 'siswa');
-                  if (targetStudents.length === 0) {
-                    showToast('Tidak ada akun siswa pada filter saat ini untuk dicetak kartunya.', 'error');
-                    return;
-                  }
-                  setExamCardModal({
-                    students: targetStudents,
-                    title: classFilter !== 'ALL' ? `Kelas ${classFilter}` : 'Semua Kelas Terfilter',
-                  });
-                }}
-                className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold rounded-xl inline-flex items-center gap-1.5 shadow-sm"
-              >
-                <CreditCard className="w-4 h-4" />
-                <span>Cetak Kartu Ujian ({filteredUsers.filter((u) => u.role === 'siswa').length} Siswa)</span>
-              </button>
+                {isUserFilterSelected && roleFilter === 'siswa' && (
+                  <select
+                    value={classFilter}
+                    onChange={(e) => {
+                      setClassFilter(e.target.value);
+                      setSelectedUserIds([]);
+                    }}
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
+                  >
+                    <option value="ALL">Semua Kelas Siswa</option>
+                    {availableClasses.map((cls) => (
+                      <option key={cls} value={cls}>
+                        Kelas {cls}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {isUserFilterSelected && (
+                  <input
+                    type="text"
+                    value={searchUser}
+                    onChange={(e) => setSearchUser(e.target.value)}
+                    placeholder="Cari nama / NISN / no. peserta..."
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-xs w-52"
+                  />
+                )}
+              </div>
+
+              {isUserFilterSelected && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedUserIds.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={bulkDeletingUsers}
+                      onClick={handleBulkDeleteUsers}
+                      className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 disabled:bg-rose-400 text-white text-xs font-extrabold rounded-xl inline-flex items-center gap-1.5 shadow-sm"
+                    >
+                      {bulkDeletingUsers ? (
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-4 h-4" />
+                      )}
+                      <span>
+                        {bulkDeletingUsers
+                          ? 'Menghapus Terpilih...'
+                          : `Hapus Terpilih (${selectedUserIds.length})`}
+                      </span>
+                    </button>
+                  )}
+
+                  {filteredUsers.some((u) => u.role === 'siswa') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetStudents = filteredUsers.filter((u) => u.role === 'siswa');
+                        if (targetStudents.length === 0) {
+                          showToast('Tidak ada akun siswa pada filter saat ini untuk dicetak kartunya.', 'error');
+                          return;
+                        }
+                        setExamCardModal({
+                          students: targetStudents,
+                          title: classFilter !== 'ALL' ? `Kelas ${classFilter}` : 'Semua Kelas Terfilter',
+                        });
+                      }}
+                      className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold rounded-xl inline-flex items-center gap-1.5 shadow-sm"
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      <span>Cetak Kartu Ujian ({filteredUsers.filter((u) => u.role === 'siswa').length} Siswa)</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
-                  <tr>
-                    <th className="px-4 py-3 w-10 text-center">
-                      <label className="inline-flex items-center justify-center cursor-pointer relative">
-                        <input
-                          type="checkbox"
-                          checked={allFilteredSelected}
-                          onChange={toggleSelectAllUsers}
-                          title="Pilih Semua Akun di Halaman Ini"
-                          className="peer appearance-none w-[18px] h-[18px] rounded-[6px] border-[1.5px] border-slate-400 bg-white checked:bg-indigo-600 checked:border-indigo-600 hover:border-indigo-500 transition-all cursor-pointer"
-                        />
-                        <svg
-                          className="w-3 h-3 text-white pointer-events-none hidden peer-checked:block absolute"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <polyline points="3.5 8.5 6.5 11.5 12.5 4.5" />
-                        </svg>
-                      </label>
-                    </th>
-                    <th className="px-4 py-3">Nama & No. Peserta</th>
-                    <th className="px-4 py-3">Username</th>
-                    <th className="px-4 py-3">Password</th>
-                    <th className="px-4 py-3">Role</th>
-                    <th className="px-4 py-3">Kelas</th>
-                    <th className="px-4 py-3 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredUsers.map((u) => {
-                    const isChecked = selectedUserIds.includes(u.id);
-                    const isSelf = currentUser?.id === u.id;
-                    return (
-                      <tr key={u.id} className={isChecked ? 'bg-rose-50/50' : 'hover:bg-slate-50'}>
-                        <td className="px-4 py-3 text-center">
-                          <label className="inline-flex items-center justify-center cursor-pointer relative">
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onChange={() => toggleSelectSingleUser(u.id)}
-                              className="peer appearance-none w-[18px] h-[18px] rounded-[6px] border-[1.5px] border-slate-300 bg-white checked:bg-indigo-600 checked:border-indigo-600 hover:border-indigo-400 transition-all cursor-pointer"
-                            />
-                            <svg
-                              className="w-3 h-3 text-white pointer-events-none hidden peer-checked:block absolute"
-                              viewBox="0 0 16 16"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2.5"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            >
-                              <polyline points="3.5 8.5 6.5 11.5 12.5 4.5" />
-                            </svg>
-                          </label>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2.5">
-                            {u.photo_url ? (
-                              <img src={u.photo_url} alt={u.name} className="w-8 h-8 rounded-full object-cover border" />
-                            ) : (
-                              <div className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 font-bold text-xs flex items-center justify-center">
-                                {u.name?.charAt(0)}
-                              </div>
-                            )}
-                            <div>
-                              <p className="font-bold text-slate-800">{u.name}</p>
-                              {u.role === 'siswa' && (
-                                <p className="text-[11px] font-mono text-indigo-600">
-                                  No. Peserta: {u.exam_number || '-'}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs">{u.username}</td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-500">{u.password}</td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${
-                              u.role === 'admin'
-                                ? 'bg-rose-100 text-rose-700'
-                                : u.role === 'kepsek'
-                                ? 'bg-purple-100 text-purple-700'
-                                : u.role === 'guru'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-indigo-100 text-indigo-700'
-                            }`}
+          {!isUserFilterSelected ? (
+            <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+                <Users className="w-6 h-6" />
+              </div>
+              <h3 className="font-bold text-slate-800 text-sm sm:text-base">
+                Silakan Pilih Role Akun Terlebih Dahulu
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Klik dropdown <strong>"-- Pilih Role Akun Terlebih Dahulu --"</strong> di atas (misal: <b>Siswa</b> lalu pilih kelas, atau <b>Guru</b>) untuk memuat daftar akun.
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
+                    <tr>
+                      <th className="px-4 py-3 w-10 text-center">
+                        <label className="inline-flex items-center justify-center cursor-pointer relative">
+                          <input
+                            type="checkbox"
+                            checked={allFilteredSelected}
+                            onChange={toggleSelectAllUsers}
+                            title="Pilih Semua Akun di Halaman Ini"
+                            className="peer appearance-none w-[18px] h-[18px] rounded-[6px] border-[1.5px] border-slate-400 bg-white checked:bg-indigo-600 checked:border-indigo-600 hover:border-indigo-500 transition-all cursor-pointer"
+                          />
+                          <svg
+                            className="w-3 h-3 text-white pointer-events-none hidden peer-checked:block absolute"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
                           >
-                            {u.role === 'kepsek' ? 'Kepala Sekolah' : u.role}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-xs font-bold">{u.class_name || '-'}</td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-1">
-                            {!isSelf && onImpersonateUser && (
-                              <button
-                                type="button"
-                                onClick={() => onImpersonateUser(u)}
-                                title={`Masuk sebagai ${u.name}`}
-                                className="px-2 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition"
+                            <polyline points="3.5 8.5 6.5 11.5 12.5 4.5" />
+                          </svg>
+                        </label>
+                      </th>
+                      <th className="px-4 py-3">Nama & No. Peserta</th>
+                      <th className="px-4 py-3">Username</th>
+                      <th className="px-4 py-3">Password</th>
+                      <th className="px-4 py-3">Role</th>
+                      <th className="px-4 py-3">Kelas</th>
+                      <th className="px-4 py-3 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredUsers.map((u) => {
+                      const isChecked = selectedUserIds.includes(u.id);
+                      const isSelf = currentUser?.id === u.id;
+                      return (
+                        <tr key={u.id} className={isChecked ? 'bg-rose-50/50' : 'hover:bg-slate-50'}>
+                          <td className="px-4 py-3 text-center">
+                            <label className="inline-flex items-center justify-center cursor-pointer relative">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => toggleSelectSingleUser(u.id)}
+                                className="peer appearance-none w-[18px] h-[18px] rounded-[6px] border-[1.5px] border-slate-300 bg-white checked:bg-indigo-600 checked:border-indigo-600 hover:border-indigo-400 transition-all cursor-pointer"
+                              />
+                              <svg
+                                className="w-3 h-3 text-white pointer-events-none hidden peer-checked:block absolute"
+                                viewBox="0 0 16 16"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2.5"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
                               >
-                                <UserCheck className="w-3.5 h-3.5" />
-                                <span>Masuk</span>
-                              </button>
-                            )}
-                            {u.role === 'siswa' && (
-                              <button
-                                type="button"
-                                onClick={() => setExamCardModal({ students: [u], title: u.name })}
-                                title="Cetak Kartu Ujian Siswa Ini"
-                                className="p-1.5 text-amber-700 hover:bg-amber-50 rounded-lg"
-                              >
-                                <CreditCard className="w-4 h-4" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleEditUserClick(u)}
-                              title="Edit Akun"
-                              className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg"
-                            >
-                              <Edit3 className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={deletingUserId === u.id}
-                              onClick={() => handleDeleteUser(u.id, u.name)}
-                              title="Hapus Akun"
-                              className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg disabled:opacity-50"
-                            >
-                              {deletingUserId === u.id ? (
-                                <RefreshCw className="w-4 h-4 animate-spin" />
+                                <polyline points="3.5 8.5 6.5 11.5 12.5 4.5" />
+                              </svg>
+                            </label>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2.5">
+                              {u.photo_url ? (
+                                <img src={u.photo_url} alt={u.name} className="w-8 h-8 rounded-full object-cover border" />
                               ) : (
-                                <Trash2 className="w-4 h-4" />
+                                <div className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 font-bold text-xs flex items-center justify-center">
+                                  {u.name?.charAt(0)}
+                                </div>
                               )}
-                            </button>
-                          </div>
+                              <div>
+                                <p className="font-bold text-slate-800">{u.name}</p>
+                                {u.role === 'siswa' && (
+                                  <p className="text-[11px] font-mono text-indigo-600">
+                                    No. Peserta: {u.exam_number || '-'}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs">{u.username}</td>
+                          <td className="px-4 py-3 font-mono text-xs text-slate-500">{u.password}</td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${
+                                u.role === 'admin'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : u.role === 'kepsek'
+                                  ? 'bg-purple-100 text-purple-700'
+                                  : u.role === 'guru'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-indigo-100 text-indigo-700'
+                              }`}
+                            >
+                              {u.role === 'kepsek' ? 'Kepala Sekolah' : u.role}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-xs font-bold">{u.class_name || '-'}</td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              {!isSelf && onImpersonateUser && (
+                                <button
+                                  type="button"
+                                  onClick={() => onImpersonateUser(u)}
+                                  title={`Masuk sebagai ${u.name}`}
+                                  className="px-2 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition"
+                                >
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  <span>Masuk</span>
+                                </button>
+                              )}
+                              {u.role === 'siswa' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExamCardModal({ students: [u], title: u.name })}
+                                  title="Cetak Kartu Ujian Siswa Ini"
+                                  className="p-1.5 text-amber-700 hover:bg-amber-50 rounded-lg"
+                                >
+                                  <CreditCard className="w-4 h-4" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleEditUserClick(u)}
+                                title="Edit Akun"
+                                className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingUserId === u.id}
+                                onClick={() => handleDeleteUser(u.id, u.name)}
+                                title="Hapus Akun"
+                                className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg disabled:opacity-50"
+                              >
+                                {deletingUserId === u.id ? (
+                                  <RefreshCw className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-4 h-4" />
+                                )}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {filteredUsers.length === 0 && (
+                      <tr>
+                        <td colSpan="7" className="text-center py-8 text-slate-400">
+                          Tidak ada akun yang cocok dengan filter.
                         </td>
                       </tr>
-                    );
-                  })}
-                  {filteredUsers.length === 0 && (
-                    <tr>
-                      <td colSpan="7" className="text-center py-8 text-slate-400">
-                        Tidak ada akun yang cocok dengan filter.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* TAB 2: JADWAL UJIAN */}
+      {/* TAB 2: JADWAL UJIAN (WAJIB PILIH TANGGAL UJIAN TERLEBIH DAHULU UNTUK MENAMPILKAN DAFTAR) */}
       {tab === 'schedules' && (
         <div className="space-y-6">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -2376,125 +2451,175 @@ export default function AdminDashboard({
             </div>
           </form>
 
-          <div className="space-y-4">
-            {schedules.map((sch) => {
-              const sessionMap = new Map();
-              (sch.slots || []).forEach((sl, idx) => {
-                const sessNum = Number(sl.session) || idx + 1;
-                const key = `${sessNum}_${sl.start_time || ''}_${sl.end_time || ''}`;
-                if (!sessionMap.has(key)) {
-                  sessionMap.set(key, {
-                    session: sessNum,
-                    start_time: sl.start_time || '-',
-                    end_time: sl.end_time || '-',
-                    items: [],
-                  });
-                }
-                sessionMap.get(key).items.push(sl);
-              });
-              const groupedSessions = Array.from(sessionMap.values()).sort((a, b) => a.session - b.session);
+          {/* Filter Wajib Pilih Tanggal Terlebih Dahulu untuk Daftar Jadwal Tersimpan */}
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="font-bold text-slate-800 text-sm">Daftar Jadwal Pelaksanaan Ujian Tersimpan</h3>
+              <p className="text-xs text-slate-500">
+                Pilih tanggal pelaksanaan ujian untuk melihat, mengedit, atau mencetak jadwal sesi pada tanggal tersebut.
+              </p>
+            </div>
+            <div className="sm:w-80">
+              <select
+                value={scheduleViewDateFilter}
+                onChange={(e) => setScheduleViewDateFilter(e.target.value)}
+                className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold outline-none transition ${
+                  !isScheduleDateFilterSelected
+                    ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-200 text-slate-800'
+                    : 'border-slate-300 text-slate-700 bg-white'
+                }`}
+              >
+                <option value="">-- Pilih Tanggal Ujian Terlebih Dahulu --</option>
+                {availableScheduleDates.map((dt) => (
+                  <option key={dt} value={dt}>
+                    {formatIndoDate(dt)}
+                  </option>
+                ))}
+                {availableScheduleDates.length > 0 && (
+                  <option value="ALL">Tampilkan Semua Tanggal ({availableScheduleDates.length})</option>
+                )}
+              </select>
+            </div>
+          </div>
 
-              return (
-                <div
-                  key={sch.id}
-                  className={`bg-white rounded-2xl border shadow-sm overflow-hidden ${
-                    editingScheduleId === sch.id ? 'border-amber-400 ring-2 ring-amber-200' : 'border-slate-200'
-                  }`}
-                >
-                  <div className="bg-slate-800 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span className="font-bold text-sm">{formatIndoDate(sch.exam_date)}</span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold">
-                        {groupedSessions.length} Sesi
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleEditScheduleClick(sch)}
-                        className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-bold inline-flex items-center gap-1"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Edit</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handlePrintSchedulesPDF([sch])}
-                        className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold inline-flex items-center gap-1"
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        <span>Cetak PDF</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deletingScheduleId === sch.id}
-                        onClick={() => handleDeleteSchedule(sch.id)}
-                        className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 rounded-lg text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
-                      >
-                        {deletingScheduleId === sch.id ? (
-                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Trash2 className="w-3.5 h-3.5" />
-                        )}
-                        <span>{deletingScheduleId === sch.id ? 'Menghapus...' : 'Hapus'}</span>
-                      </button>
-                    </div>
-                  </div>
+          {!isScheduleDateFilterSelected ? (
+            <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+                <Calendar className="w-6 h-6" />
+              </div>
+              <h3 className="font-bold text-slate-800 text-sm sm:text-base">
+                Silakan Pilih Tanggal Ujian Terlebih Dahulu
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Klik dropdown <strong>"-- Pilih Tanggal Ujian Terlebih Dahulu --"</strong> di atas untuk menampilkan detail sesi, ruang, dan pengawas ujian pada hari tersebut.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {displayedSchedules.map((sch) => {
+                const sessionMap = new Map();
+                (sch.slots || []).forEach((sl, idx) => {
+                  const sessNum = Number(sl.session) || idx + 1;
+                  const key = `${sessNum}_${sl.start_time || ''}_${sl.end_time || ''}`;
+                  if (!sessionMap.has(key)) {
+                    sessionMap.set(key, {
+                      session: sessNum,
+                      start_time: sl.start_time || '-',
+                      end_time: sl.end_time || '-',
+                      items: [],
+                    });
+                  }
+                  sessionMap.get(key).items.push(sl);
+                });
+                const groupedSessions = Array.from(sessionMap.values()).sort((a, b) => a.session - b.session);
 
-                  <div className="p-4 space-y-3 bg-slate-50/60">
-                    {groupedSessions.map((grp) => (
-                      <div
-                        key={grp.session}
-                        className="bg-white rounded-xl border border-indigo-200 overflow-hidden shadow-xs"
-                      >
-                        <div className="px-4 py-2 bg-indigo-50 border-b border-indigo-100 flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <span className="px-2.5 py-0.5 rounded-md bg-indigo-600 text-white font-extrabold text-[11px]">
-                              Sesi {grp.session}
-                            </span>
-                            <span className="text-xs font-bold text-indigo-950">
-                              Pukul {grp.start_time} – {grp.end_time} WIB
+                return (
+                  <div
+                    key={sch.id}
+                    className={`bg-white rounded-2xl border shadow-sm overflow-hidden ${
+                      editingScheduleId === sch.id ? 'border-amber-400 ring-2 ring-amber-200' : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="bg-slate-800 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-bold text-sm">{formatIndoDate(sch.exam_date)}</span>
+                        <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold">
+                          {groupedSessions.length} Sesi
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleEditScheduleClick(sch)}
+                          className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handlePrintSchedulesPDF([sch])}
+                          className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Cetak PDF</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingScheduleId === sch.id}
+                          onClick={() => handleDeleteSchedule(sch.id)}
+                          className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 rounded-lg text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                          {deletingScheduleId === sch.id ? (
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>{deletingScheduleId === sch.id ? 'Menghapus...' : 'Hapus'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="p-4 space-y-3 bg-slate-50/60">
+                      {groupedSessions.map((grp) => (
+                        <div
+                          key={grp.session}
+                          className="bg-white rounded-xl border border-indigo-200 overflow-hidden shadow-xs"
+                        >
+                          <div className="px-4 py-2 bg-indigo-50 border-b border-indigo-100 flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              <span className="px-2.5 py-0.5 rounded-md bg-indigo-600 text-white font-extrabold text-[11px]">
+                                Sesi {grp.session}
+                              </span>
+                              <span className="text-xs font-bold text-indigo-950">
+                                Pukul {grp.start_time} – {grp.end_time} WIB
+                              </span>
+                            </div>
+                            <span className="text-[11px] font-semibold text-indigo-700">
+                              {grp.items.length} Kelas / Ruang
                             </span>
                           </div>
-                          <span className="text-[11px] font-semibold text-indigo-700">
-                            {grp.items.length} Kelas / Ruang
-                          </span>
-                        </div>
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-left text-xs">
-                            <thead className="bg-slate-50/80 text-slate-500 uppercase border-b border-slate-100">
-                              <tr>
-                                <th className="px-4 py-2 w-12 text-center">No</th>
-                                <th className="px-4 py-2">Mata Pelajaran</th>
-                                <th className="px-4 py-2">Kelas</th>
-                                <th className="px-4 py-2">Ruang</th>
-                                <th className="px-4 py-2">Pengawas</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                              {grp.items.map((sl, idx) => (
-                                <tr key={idx} className="hover:bg-slate-50">
-                                  <td className="px-4 py-2 text-center text-slate-400 font-bold">{idx + 1}</td>
-                                  <td className="px-4 py-2 font-semibold text-slate-800">{sl.subject}</td>
-                                  <td className="px-4 py-2 font-bold text-slate-900">{sl.class_name}</td>
-                                  <td className="px-4 py-2 font-semibold text-indigo-700">{sl.room || '-'}</td>
-                                  <td className="px-4 py-2 text-slate-700">{sl.proctor_name || '-'}</td>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-slate-50/80 text-slate-500 uppercase border-b border-slate-100">
+                                <tr>
+                                  <th className="px-4 py-2 w-12 text-center">No</th>
+                                  <th className="px-4 py-2">Mata Pelajaran</th>
+                                  <th className="px-4 py-2">Kelas</th>
+                                  <th className="px-4 py-2">Ruang</th>
+                                  <th className="px-4 py-2">Pengawas</th>
                                 </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {grp.items.map((sl, idx) => (
+                                  <tr key={idx} className="hover:bg-slate-50">
+                                    <td className="px-4 py-2 text-center text-slate-400 font-bold">{idx + 1}</td>
+                                    <td className="px-4 py-2 font-semibold text-slate-800">{sl.subject}</td>
+                                    <td className="px-4 py-2 font-bold text-slate-900">{sl.class_name}</td>
+                                    <td className="px-4 py-2 font-semibold text-indigo-700">{sl.room || '-'}</td>
+                                    <td className="px-4 py-2 text-slate-700">{sl.proctor_name || '-'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
+                );
+              })}
+              {displayedSchedules.length === 0 && (
+                <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center text-xs text-slate-400">
+                  Belum ada jadwal ujian yang tersimpan pada tanggal yang dipilih.
                 </div>
-              );
-            })}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* TAB 3: TOKEN & PAKET SOAL */}
+      {/* TAB 3: TOKEN & PAKET SOAL (WAJIB PILIH TANGGAL DIUJIKAN ATAU KELAS TERLEBIH DAHULU) */}
       {tab === 'tokens' && (
         <div className="space-y-4">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
@@ -2502,162 +2627,208 @@ export default function AdminDashboard({
               <div>
                 <h2 className="font-bold text-slate-800 text-sm">Daftar Paket Soal & Token Ujian</h2>
                 <p className="text-xs text-slate-500">
-                  Filter berdasarkan tanggal/sesi waktu pelaksanaan ujian atau kelas, lalu cetak daftar token untuk panitia & pengawas.
+                  Pilih tanggal pelaksanaan ujian atau kelas terlebih dahulu untuk menampilkan daftar paket soal dan token.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handlePrintTokenListPDF}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Cetak PDF Daftar Token ({filteredTokenExams.length})</span>
-              </button>
+              {isTokenFilterSelected && (
+                <button
+                  type="button"
+                  onClick={handlePrintTokenListPDF}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Cetak PDF Daftar Token ({filteredTokenExams.length})</span>
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">Filter Tanggal Diujikan</label>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  1. Pilih Tanggal Diujikan (Wajib)
+                </label>
                 <select
                   value={tokenDateFilter}
-                  onChange={(e) => setTokenDateFilter(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
+                  onChange={(e) => {
+                    setTokenDateFilter(e.target.value);
+                    setTokenSessionFilter('ALL');
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs font-bold outline-none transition ${
+                    !isTokenFilterSelected
+                      ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-200 text-slate-800'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
                 >
-                  <option value="ALL">Semua Tanggal ({exams.length})</option>
+                  <option value="">-- Pilih Tanggal Diujikan --</option>
                   {availableTokenDates.map((dt) => (
                     <option key={dt} value={dt}>
                       {formatIndoDate(dt)}
                     </option>
                   ))}
                   <option value="UNSCHEDULED">Belum Masuk Jadwal</option>
+                  <option value="ALL">Semua Tanggal ({exams.length})</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">Filter Sesi / Jam Ujian</label>
-                <select
-                  value={tokenSessionFilter}
-                  onChange={(e) => setTokenSessionFilter(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
-                >
-                  <option value="ALL">Semua Sesi & Waktu</option>
-                  {availableTokenSessions.map((sessLabel) => (
-                    <option key={sessLabel} value={sessLabel}>
-                      {sessLabel}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">Filter Kelas</label>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  2. Atau Pilih Kelas Tujuan
+                </label>
                 <select
                   value={tokenClassFilter}
                   onChange={(e) => setTokenClassFilter(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs font-bold outline-none transition ${
+                    !isTokenFilterSelected
+                      ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-200 text-slate-800'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
                 >
-                  <option value="ALL">Semua Kelas</option>
-                  {[...new Set(exams.map((e) => e.target_class).filter(Boolean))].sort().map((cls) => (
+                  <option value="">-- Pilih Kelas --</option>
+                  {availableTokenClasses.map((cls) => (
                     <option key={cls} value={cls}>
                       Kelas {cls}
                     </option>
                   ))}
+                  <option value="ALL">Semua Kelas</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  3. Filter Sesi / Jam Ujian
+                </label>
+                <select
+                  disabled={!isTokenFilterSelected}
+                  value={tokenSessionFilter}
+                  onChange={(e) => setTokenSessionFilter(e.target.value)}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs font-bold ${
+                    !isTokenFilterSelected
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
+                >
+                  {!isTokenFilterSelected ? (
+                    <option value="ALL">Pilih tanggal atau kelas dulu...</option>
+                  ) : (
+                    <>
+                      <option value="ALL">Semua Sesi & Waktu</option>
+                      {availableTokenSessions.map((sessLabel) => (
+                        <option key={sessLabel} value={sessLabel}>
+                          {sessLabel}
+                        </option>
+                      ))}
+                    </>
+                  )}
                 </select>
               </div>
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
-                  <tr>
-                    <th className="px-4 py-3 w-12 text-center">No</th>
-                    <th className="px-4 py-3">Mata Pelajaran & Paket Ujian</th>
-                    <th className="px-4 py-3">Kelas</th>
-                    <th className="px-4 py-3">Guru Pembuat</th>
-                    <th className="px-4 py-3">Waktu Diujikan</th>
-                    <th className="px-4 py-3">Durasi / Soal</th>
-                    <th className="px-4 py-3 text-center">Token Ujian</th>
-                    <th className="px-4 py-3 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredTokenExams.map((ex, idx) => {
-                    const teacher = users.find((u) => u.id === ex.teacher_id);
-                    return (
-                      <tr key={ex.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 text-center text-xs font-bold text-slate-500">{idx + 1}</td>
-                        <td className="px-4 py-3">
-                          <span className="text-[11px] font-bold text-indigo-600 uppercase block">{ex.subject}</span>
-                          <span className="font-bold text-slate-800 text-xs sm:text-sm">{ex.title}</span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="px-2.5 py-0.5 bg-indigo-50 text-indigo-700 font-bold text-xs rounded-lg">
-                            {ex.target_class}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-700">{teacher?.name || '-'}</td>
-                        <td className="px-4 py-3 text-xs">
-                          {ex.scheduleMatch ? (
-                            <div>
-                              <p className="font-bold text-slate-800">{formatIndoDate(ex.scheduleMatch.exam_date)}</p>
-                              <p className="text-indigo-600 font-semibold">
-                                Sesi {ex.scheduleMatch.session} ({ex.scheduleMatch.start_time} - {ex.scheduleMatch.end_time})
-                              </p>
+          {!isTokenFilterSelected ? (
+            <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+                <KeyRound className="w-6 h-6" />
+              </div>
+              <h3 className="font-bold text-slate-800 text-sm sm:text-base">
+                Silakan Pilih Tanggal Diujikan atau Kelas Terlebih Dahulu
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Klik dropdown <strong>"-- Pilih Tanggal Diujikan --"</strong> atau <strong>"-- Pilih Kelas --"</strong> di atas untuk memuat daftar paket soal beserta token ujiannya.
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                    <tr>
+                      <th className="px-4 py-3 w-12 text-center">No</th>
+                      <th className="px-4 py-3">Mata Pelajaran & Paket Ujian</th>
+                      <th className="px-4 py-3">Kelas</th>
+                      <th className="px-4 py-3">Guru Pembuat</th>
+                      <th className="px-4 py-3">Waktu Diujikan</th>
+                      <th className="px-4 py-3">Durasi / Soal</th>
+                      <th className="px-4 py-3 text-center">Token Ujian</th>
+                      <th className="px-4 py-3 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredTokenExams.map((ex, idx) => {
+                      const teacher = users.find((u) => u.id === ex.teacher_id);
+                      return (
+                        <tr key={ex.id} className="hover:bg-slate-50">
+                          <td className="px-4 py-3 text-center text-xs font-bold text-slate-500">{idx + 1}</td>
+                          <td className="px-4 py-3">
+                            <span className="text-[11px] font-bold text-indigo-600 uppercase block">{ex.subject}</span>
+                            <span className="font-bold text-slate-800 text-xs sm:text-sm">{ex.title}</span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="px-2.5 py-0.5 bg-indigo-50 text-indigo-700 font-bold text-xs rounded-lg">
+                              {ex.target_class}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-xs text-slate-700">{teacher?.name || '-'}</td>
+                          <td className="px-4 py-3 text-xs">
+                            {ex.scheduleMatch ? (
+                              <div>
+                                <p className="font-bold text-slate-800">{formatIndoDate(ex.scheduleMatch.exam_date)}</p>
+                                <p className="text-indigo-600 font-semibold">
+                                  Sesi {ex.scheduleMatch.session} ({ex.scheduleMatch.start_time} - {ex.scheduleMatch.end_time})
+                                </p>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400 italic">Belum terjadwal</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-slate-600">
+                            {ex.duration_minutes} Menit • <b>{ex.questions?.length || 0}</b> Soal
+                          </td>
+                          <td className="px-4 py-3 text-center">
+                            <span className="px-3 py-1 bg-amber-100 border border-amber-300 text-amber-950 font-mono font-extrabold rounded-lg text-sm tracking-widest">
+                              {ex.token}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setCloningExam(ex)}
+                                title="Duplikat Paket Ujian"
+                                className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Duplikat</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingExamId === ex.id}
+                                onClick={() => handleDeleteExam(ex)}
+                                title="Hapus Paket Ujian"
+                                className="p-1.5 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white rounded-lg disabled:opacity-50"
+                              >
+                                {deletingExamId === ex.id ? (
+                                  <RefreshCw className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-4 h-4" />
+                                )}
+                              </button>
                             </div>
-                          ) : (
-                            <span className="text-slate-400 italic">Belum terjadwal</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-600">
-                          {ex.duration_minutes} Menit • <b>{ex.questions?.length || 0}</b> Soal
-                        </td>
-                        <td className="px-4 py-3 text-center">
-                          <span className="px-3 py-1 bg-amber-100 border border-amber-300 text-amber-950 font-mono font-extrabold rounded-lg text-sm tracking-widest">
-                            {ex.token}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => setCloningExam(ex)}
-                              title="Duplikat Paket Ujian"
-                              className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1"
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                              <span>Duplikat</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={deletingExamId === ex.id}
-                              onClick={() => handleDeleteExam(ex)}
-                              title="Hapus Paket Ujian"
-                              className="p-1.5 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white rounded-lg disabled:opacity-50"
-                            >
-                              {deletingExamId === ex.id ? (
-                                <RefreshCw className="w-4 h-4 animate-spin" />
-                              ) : (
-                                <Trash2 className="w-4 h-4" />
-                              )}
-                            </button>
-                          </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {filteredTokenExams.length === 0 && (
+                      <tr>
+                        <td colSpan="8" className="text-center py-8 text-slate-400">
+                          Tidak ada paket ujian / token pada filter waktu atau kelas yang dipilih.
                         </td>
                       </tr>
-                    );
-                  })}
-                  {filteredTokenExams.length === 0 && (
-                    <tr>
-                      <td colSpan="8" className="text-center py-8 text-slate-400">
-                        Tidak ada paket ujian / token pada filter waktu yang dipilih.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
