@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import * as XLSX from 'xlsx';
-import { FileText, RefreshCw, FileSpreadsheet, Printer } from 'lucide-react';
+import { FileText, RefreshCw, FileSpreadsheet, Printer, Filter, Users } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
 export default function BeritaAcaraAttendancePanel({
@@ -11,20 +11,57 @@ export default function BeritaAcaraAttendancePanel({
   defaultProctorName = '',
   showToast,
 }) {
-  const [selectedExamId, setSelectedExamId] = useState(exams[0]?.id || '');
+  const [selectedClass, setSelectedClass] = useState(''); // Wajib pilih kelas dulu!
+  const [selectedExamId, setSelectedExamId] = useState('');
   const [sessions, setSessions] = useState([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
 
-  const activeExam = exams.find((e) => String(e.id) === String(selectedExamId));
+  // Daftar kelas unik dari semua paket ujian yang tersedia
+  const availableClasses = useMemo(() => {
+    const set = new Set();
+    (exams || []).forEach((ex) => {
+      const raw = String(ex.target_class || '').trim().toUpperCase();
+      if (!raw) return;
+      raw.split(/[,;/]+/).forEach((part) => {
+        const clean = part.trim();
+        if (clean) set.add(clean);
+      });
+    });
+    return Array.from(set).sort();
+  }, [exams]);
 
+  // Paket ujian yang sesuai dengan kelas yang dipilih
+  const classExams = useMemo(() => {
+    if (!selectedClass) return [];
+    return (exams || []).filter((ex) => {
+      const target = String(ex.target_class || '').toUpperCase();
+      const tokens = target.split(/[,;/\s]+/).filter(Boolean);
+      return target === selectedClass || tokens.includes(selectedClass);
+    });
+  }, [exams, selectedClass]);
+
+  // Sinkronkan selectedExamId saat kelas berubah
   useEffect(() => {
-    if (!selectedExamId && exams.length > 0) {
-      setSelectedExamId(exams[0].id);
+    if (!selectedClass || classExams.length === 0) {
+      setSelectedExamId('');
+      return;
     }
-  }, [exams, selectedExamId]);
+    const stillValid = classExams.some((ex) => String(ex.id) === String(selectedExamId));
+    if (!stillValid) {
+      setSelectedExamId(classExams[0].id);
+    }
+  }, [selectedClass, classExams, selectedExamId]);
+
+  const activeExam =
+    selectedClass && selectedExamId
+      ? classExams.find((e) => String(e.id) === String(selectedExamId))
+      : null;
 
   const fetchSessions = useCallback(async () => {
-    if (!selectedExamId) return;
+    if (!selectedClass || !selectedExamId) {
+      setSessions([]);
+      return;
+    }
     setLoadingSessions(true);
     try {
       const { data, error } = await supabase
@@ -50,17 +87,22 @@ export default function BeritaAcaraAttendancePanel({
     } finally {
       setLoadingSessions(false);
     }
-  }, [selectedExamId]);
+  }, [selectedClass, selectedExamId]);
 
   useEffect(() => {
+    if (!selectedClass || !selectedExamId) {
+      setSessions([]);
+      return;
+    }
     fetchSessions();
     const interval = setInterval(() => {
       fetchSessions();
-    }, 10000); // Auto-refresh setiap 10 detik agar progres siswa yang sedang mengulang ter-update
+    }, 10000);
     return () => clearInterval(interval);
-  }, [fetchSessions]);
+  }, [fetchSessions, selectedClass, selectedExamId]);
 
   const matchedScheduleSlot = (() => {
+    if (!selectedExamId) return null;
     for (const sched of schedules) {
       const found = (sched.slots || []).find((sl) => String(sl.exam_id) === String(selectedExamId));
       if (found) {
@@ -114,12 +156,14 @@ export default function BeritaAcaraAttendancePanel({
           (u) =>
             u.role === 'siswa' &&
             String(u.class_name || '').trim().toUpperCase() ===
-              String(activeExam.target_class || '').trim().toUpperCase()
+              String(selectedClass || activeExam.target_class || '').trim().toUpperCase()
         )
         .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
     : [];
 
-  const examSubmissions = submissions.filter((s) => String(s.exam_id) === String(selectedExamId));
+  const examSubmissions = activeExam
+    ? submissions.filter((s) => String(s.exam_id) === String(selectedExamId))
+    : [];
 
   const attendanceRows = targetStudents.map((stu, idx) => {
     const sub = examSubmissions.find((s) => String(s.student_id) === String(stu.id));
@@ -256,7 +300,6 @@ export default function BeritaAcaraAttendancePanel({
           .kop-text h1 { margin: 0; font-size: 17px; text-transform: uppercase; letter-spacing: 0.5px; }
           .kop-text h2 { margin: 3px 0 0 0; font-size: 15px; text-transform: uppercase; }
           .kop-text p { margin: 3px 0 0 0; font-size: 12px; }
-          .section-title { font-weight: bold; text-transform: uppercase; font-size: 13.5px; margin: 14px 0 8px 0; text-decoration: underline; }
           .meta-table { width: 100%; border-collapse: collapse; margin: 10px 0 14px 0; }
           .meta-table td { padding: 3px 6px; vertical-align: top; }
           .summary-box { border: 1px solid #334155; padding: 10px 14px; margin: 12px 0; background: #f8fafc; }
@@ -294,7 +337,7 @@ export default function BeritaAcaraAttendancePanel({
         <table class="meta-table">
           <tr><td style="width:190px;">1. Mata Pelajaran</td><td style="width:12px;">:</td><td><strong>${activeExam.subject}</strong></td></tr>
           <tr><td>2. Judul Paket Ujian</td><td>:</td><td>${activeExam.title} (Token: <strong>${activeExam.token}</strong>)</td></tr>
-          <tr><td>3. Kelas / Rombel</td><td>:</td><td><strong>${activeExam.target_class}</strong></td></tr>
+          <tr><td>3. Kelas / Rombel</td><td>:</td><td><strong>${selectedClass}</strong></td></tr>
           <tr><td>4. Ruang Pelaksanaan</td><td>:</td><td>${meta.roomName}</td></tr>
           <tr><td>5. Guru Pengampu Mapel</td><td>:</td><td>${teacherObj?.name || '-'}</td></tr>
           <tr><td>6. Pengawas Ruang Ujian</td><td>:</td><td><strong>${meta.proctorName || '-'}</strong></td></tr>
@@ -340,7 +383,7 @@ export default function BeritaAcaraAttendancePanel({
           <div class="kop-text">
             <h1>${meta.schoolName}</h1>
             <h2>Daftar Hadir (Absensi) Peserta Ujian Online</h2>
-            <p>Mapel: <strong>${activeExam.subject}</strong> • Kelas: <strong>${activeExam.target_class}</strong> • Tanggal: ${fullDateIndo}</p>
+            <p>Mapel: <strong>${activeExam.subject}</strong> • Kelas: <strong>${selectedClass}</strong> • Tanggal: ${fullDateIndo}</p>
           </div>
         </div>
 
@@ -417,7 +460,7 @@ export default function BeritaAcaraAttendancePanel({
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Absensi_Ujian');
-    XLSX.writeFile(wb, `BeritaAcara_Absensi_${activeExam.target_class}_${activeExam.subject.replace(/\s+/g, '_')}.xlsx`);
+    XLSX.writeFile(wb, `BeritaAcara_Absensi_${selectedClass}_${activeExam.subject.replace(/\s+/g, '_')}.xlsx`);
     showToast('File Excel Absensi Ujian berhasil diunduh!');
   };
 
@@ -432,230 +475,285 @@ export default function BeritaAcaraAttendancePanel({
             <div>
               <h2 className="font-bold text-slate-800 text-base">Rekap Berita Acara & Absensi Ujian Otomatis</h2>
               <p className="text-xs text-slate-500">
-                Kehadiran siswa direkap otomatis dari log login/pengerjaan ujian dan siap dicetak ke PDF resmi.
+                Pilih kelas terlebih dahulu untuk menampilkan daftar hadir dan dokumen Berita Acara.
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Step 1: Pilih Kelas (Wajib) */}
+            <div
+              className={`flex items-center gap-1.5 border rounded-xl px-3 py-2.5 transition ${
+                !selectedClass
+                  ? 'bg-amber-50/70 border-amber-400 ring-2 ring-amber-200'
+                  : 'bg-slate-50 border-slate-300'
+              }`}
+            >
+              <Filter className={`w-4 h-4 shrink-0 ${!selectedClass ? 'text-amber-600' : 'text-slate-500'}`} />
+              <select
+                value={selectedClass}
+                onChange={(e) => setSelectedClass(e.target.value)}
+                className="text-xs sm:text-sm font-bold text-slate-800 bg-transparent outline-none"
+              >
+                <option value="">-- Pilih Kelas Terlebih Dahulu --</option>
+                {availableClasses.map((cls) => (
+                  <option key={cls} value={cls}>
+                    Kelas {cls}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Step 2: Pilih Paket Ujian di Kelas Terpilih */}
             <select
+              disabled={!selectedClass}
               value={selectedExamId}
               onChange={(e) => setSelectedExamId(e.target.value)}
-              className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm font-bold text-slate-700 bg-white max-w-xs sm:max-w-md"
+              className={`px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold max-w-xs sm:max-w-md ${
+                !selectedClass
+                  ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                  : 'border-slate-300 text-slate-700 bg-white'
+              }`}
             >
-              {exams.map((ex) => (
-                <option key={ex.id} value={ex.id}>
-                  [{ex.target_class}] {ex.subject} — {ex.title}
-                </option>
-              ))}
+              {!selectedClass ? (
+                <option value="">Pilih kelas dulu...</option>
+              ) : classExams.length === 0 ? (
+                <option value="">Tidak ada ujian di kelas ini</option>
+              ) : (
+                classExams.map((ex) => (
+                  <option key={ex.id} value={ex.id}>
+                    [{ex.target_class}] {ex.subject} — {ex.title}
+                  </option>
+                ))
+              )}
             </select>
 
-            <button
-              type="button"
-              onClick={fetchSessions}
-              className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
-              title="Segarkan Data Kehadiran"
-            >
-              <RefreshCw className={`w-4 h-4 ${loadingSessions ? 'animate-spin' : ''}`} />
-            </button>
+            {activeExam && (
+              <button
+                type="button"
+                onClick={fetchSessions}
+                className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
+                title="Segarkan Data Kehadiran"
+              >
+                <RefreshCw className={`w-4 h-4 ${loadingSessions ? 'animate-spin' : ''}`} />
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="p-3 rounded-xl bg-slate-100 border border-slate-200">
-            <span className="text-[11px] font-bold text-slate-600 block">Total Terdaftar ({activeExam?.target_class})</span>
-            <span className="text-xl font-extrabold text-slate-900">{totalRegistered} Siswa</span>
-          </div>
-          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-            <span className="text-[11px] font-bold text-emerald-700 block">✅ Hadir Ujian</span>
-            <span className="text-xl font-extrabold text-emerald-900">{totalPresent} Siswa</span>
-          </div>
-          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200">
-            <span className="text-[11px] font-bold text-rose-700 block">❌ Tidak Hadir / Alpa</span>
-            <span className="text-xl font-extrabold text-rose-900">{totalAbsent} Siswa</span>
-          </div>
-          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
-            <span className="text-[11px] font-bold text-amber-700 block">⛔ Dihentikan Pelanggaran</span>
-            <span className="text-xl font-extrabold text-amber-900">{totalTerminated} Siswa</span>
-          </div>
-        </div>
-
-        <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl space-y-3">
-          <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
-            Data Dokumen Berita Acara (Dapat Disesuaikan Sebelum Cetak)
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nama Sekolah / Madrasah</label>
-              <input
-                type="text"
-                value={meta.schoolName}
-                onChange={(e) => setMeta({ ...meta, schoolName: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nama Kegiatan Ujian</label>
-              <input
-                type="text"
-                value={meta.examEvent}
-                onChange={(e) => setMeta({ ...meta, examEvent: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Ruang Pelaksanaan</label>
-              <input
-                type="text"
-                value={meta.roomName}
-                onChange={(e) => setMeta({ ...meta, roomName: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Tanggal Ujian</label>
-              <input
-                type="date"
-                value={meta.examDate}
-                onChange={(e) => setMeta({ ...meta, examDate: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Jam Mulai - Selesai</label>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="time"
-                  value={meta.startTime}
-                  onChange={(e) => setMeta({ ...meta, startTime: e.target.value })}
-                  className="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs bg-white"
-                />
-                <span className="text-xs font-bold">-</span>
-                <input
-                  type="time"
-                  value={meta.endTime}
-                  onChange={(e) => setMeta({ ...meta, endTime: e.target.value })}
-                  className="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs bg-white"
-                />
+        {activeExam && (
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3 rounded-xl bg-slate-100 border border-slate-200">
+                <span className="text-[11px] font-bold text-slate-600 block">Total Terdaftar ({selectedClass})</span>
+                <span className="text-xl font-extrabold text-slate-900">{totalRegistered} Siswa</span>
+              </div>
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                <span className="text-[11px] font-bold text-emerald-700 block">✅ Hadir Ujian</span>
+                <span className="text-xl font-extrabold text-emerald-900">{totalPresent} Siswa</span>
+              </div>
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200">
+                <span className="text-[11px] font-bold text-rose-700 block">❌ Tidak Hadir / Alpa</span>
+                <span className="text-xl font-extrabold text-rose-900">{totalAbsent} Siswa</span>
+              </div>
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                <span className="text-[11px] font-bold text-amber-700 block">⛔ Dihentikan Pelanggaran</span>
+                <span className="text-xl font-extrabold text-amber-900">{totalTerminated} Siswa</span>
               </div>
             </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nama Pengawas Ruang</label>
-              <input
-                type="text"
-                value={meta.proctorName}
-                onChange={(e) => setMeta({ ...meta, proctorName: e.target.value })}
-                placeholder="Nama Pengawas"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">NIP / NUPTK Pengawas (Opsional)</label>
-              <input
-                type="text"
-                value={meta.proctorNip}
-                onChange={(e) => setMeta({ ...meta, proctorNip: e.target.value })}
-                placeholder="Opsional"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Catatan Kejadian Ujian</label>
-              <input
-                type="text"
-                value={meta.notes}
-                onChange={(e) => setMeta({ ...meta, notes: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
-              />
-            </div>
-          </div>
 
-          <div className="pt-2 flex flex-wrap justify-end gap-2">
-            <button
-              type="button"
-              onClick={handleExportAbsensiExcel}
-              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 transition"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>Export Absensi Excel</span>
-            </button>
-            <button
-              type="button"
-              onClick={handlePrintBeritaAcaraPDF}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm transition"
-            >
-              <Printer className="w-4 h-4" />
-              <span>Cetak PDF Berita Acara & Daftar Hadir</span>
-            </button>
-          </div>
-        </div>
+            <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl space-y-3">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                Data Dokumen Berita Acara (Dapat Disesuaikan Sebelum Cetak)
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nama Sekolah / Madrasah</label>
+                  <input
+                    type="text"
+                    value={meta.schoolName}
+                    onChange={(e) => setMeta({ ...meta, schoolName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nama Kegiatan Ujian</label>
+                  <input
+                    type="text"
+                    value={meta.examEvent}
+                    onChange={(e) => setMeta({ ...meta, examEvent: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Ruang Pelaksanaan</label>
+                  <input
+                    type="text"
+                    value={meta.roomName}
+                    onChange={(e) => setMeta({ ...meta, roomName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Tanggal Ujian</label>
+                  <input
+                    type="date"
+                    value={meta.examDate}
+                    onChange={(e) => setMeta({ ...meta, examDate: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Jam Mulai - Selesai</label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="time"
+                      value={meta.startTime}
+                      onChange={(e) => setMeta({ ...meta, startTime: e.target.value })}
+                      className="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                    />
+                    <span className="text-xs font-bold">-</span>
+                    <input
+                      type="time"
+                      value={meta.endTime}
+                      onChange={(e) => setMeta({ ...meta, endTime: e.target.value })}
+                      className="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nama Pengawas Ruang</label>
+                  <input
+                    type="text"
+                    value={meta.proctorName}
+                    onChange={(e) => setMeta({ ...meta, proctorName: e.target.value })}
+                    placeholder="Nama Pengawas"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">NIP / NUPTK Pengawas (Opsional)</label>
+                  <input
+                    type="text"
+                    value={meta.proctorNip}
+                    onChange={(e) => setMeta({ ...meta, proctorNip: e.target.value })}
+                    placeholder="Opsional"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Catatan Kejadian Ujian</label>
+                  <input
+                    type="text"
+                    value={meta.notes}
+                    onChange={(e) => setMeta({ ...meta, notes: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportAbsensiExcel}
+                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 transition"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Export Absensi Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintBeritaAcaraPDF}
+                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm transition"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Cetak PDF Berita Acara & Daftar Hadir</span>
+                </button>
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="font-bold text-slate-800 text-sm">
-            Daftar Hadir Peserta Otomatis — Kelas {activeExam?.target_class}
+      {!activeExam ? (
+        <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
+          <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+            <Users className="w-6 h-6" />
+          </div>
+          <h3 className="font-bold text-slate-800 text-sm sm:text-base">
+            Silakan Pilih Kelas Terlebih Dahulu
           </h3>
-          <span className="text-xs text-slate-500">
-            Hadir: <b className="text-emerald-700">{totalPresent}</b> / {totalRegistered} Siswa
-          </span>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            Klik dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> di kanan atas untuk memuat daftar hadir dan dokumen Berita Acara kelas tujuan.
+          </p>
         </div>
+      ) : (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+            <h3 className="font-bold text-slate-800 text-sm">
+              Daftar Hadir Peserta Otomatis — Kelas {selectedClass}
+            </h3>
+            <span className="text-xs text-slate-500">
+              Hadir: <b className="text-emerald-700">{totalPresent}</b> / {totalRegistered} Siswa
+            </span>
+          </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs sm:text-sm">
-            <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
-              <tr>
-                <th className="px-4 py-3 w-12 text-center">No</th>
-                <th className="px-4 py-3">NISN / Username</th>
-                <th className="px-4 py-3">Nama Siswa</th>
-                <th className="px-4 py-3">Status Kehadiran</th>
-                <th className="px-4 py-3">Waktu Tercatat</th>
-                <th className="px-4 py-3">Keterangan Sistem</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {attendanceRows.map((row) => (
-                <tr key={row.student.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-3 text-center font-bold text-slate-500">{row.no}</td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-600">{row.student.username}</td>
-                  <td className="px-4 py-3 font-bold text-slate-800">{row.student.name}</td>
-                  <td className="px-4 py-3">
-                    {row.statusCode === 'HADIR_SELESAI' && (
-                      <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">
-                        ✅ {row.statusLabel}
-                      </span>
-                    )}
-                    {row.statusCode === 'HADIR_PROSES' && (
-                      <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-100 text-sky-700">
-                        🟢 {row.statusLabel}
-                      </span>
-                    )}
-                    {row.statusCode === 'DIHENTIKAN' && (
-                      <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">
-                        ⛔ {row.statusLabel}
-                      </span>
-                    )}
-                    {row.statusCode === 'ALPA' && (
-                      <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700">
-                        ❌ {row.statusLabel}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-700">{row.timeInfo}</td>
-                  <td className="px-4 py-3 text-xs text-slate-600">{row.note}</td>
-                </tr>
-              ))}
-              {attendanceRows.length === 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs sm:text-sm">
+              <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
                 <tr>
-                  <td colSpan="6" className="text-center py-8 text-slate-400 text-sm">
-                    Tidak ada data siswa pada kelas <b>{activeExam?.target_class}</b>.
-                  </td>
+                  <th className="px-4 py-3 w-12 text-center">No</th>
+                  <th className="px-4 py-3">NISN / Username</th>
+                  <th className="px-4 py-3">Nama Siswa</th>
+                  <th className="px-4 py-3">Status Kehadiran</th>
+                  <th className="px-4 py-3">Waktu Tercatat</th>
+                  <th className="px-4 py-3">Keterangan Sistem</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {attendanceRows.map((row) => (
+                  <tr key={row.student.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-3 text-center font-bold text-slate-500">{row.no}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-600">{row.student.username}</td>
+                    <td className="px-4 py-3 font-bold text-slate-800">{row.student.name}</td>
+                    <td className="px-4 py-3">
+                      {row.statusCode === 'HADIR_SELESAI' && (
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">
+                          ✅ {row.statusLabel}
+                        </span>
+                      )}
+                      {row.statusCode === 'HADIR_PROSES' && (
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-sky-100 text-sky-700">
+                          🟢 {row.statusLabel}
+                        </span>
+                      )}
+                      {row.statusCode === 'DIHENTIKAN' && (
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">
+                          ⛔ {row.statusLabel}
+                        </span>
+                      )}
+                      {row.statusCode === 'ALPA' && (
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700">
+                          ❌ {row.statusLabel}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-700">{row.timeInfo}</td>
+                    <td className="px-4 py-3 text-xs text-slate-600">{row.note}</td>
+                  </tr>
+                ))}
+                {attendanceRows.length === 0 && (
+                  <tr>
+                    <td colSpan="6" className="text-center py-8 text-slate-400 text-sm">
+                      Tidak ada data siswa pada kelas <b>{selectedClass}</b>.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
