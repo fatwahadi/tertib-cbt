@@ -3,12 +3,19 @@ import * as XLSX from 'xlsx';
 import { FileText, RefreshCw, FileSpreadsheet, Printer } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
-export default function BeritaAcaraAttendancePanel({ exams, users, submissions, schedules = [], defaultProctorName = '', showToast }) {
+export default function BeritaAcaraAttendancePanel({
+  exams = [],
+  users = [],
+  submissions = [],
+  schedules = [],
+  defaultProctorName = '',
+  showToast,
+}) {
   const [selectedExamId, setSelectedExamId] = useState(exams[0]?.id || '');
   const [sessions, setSessions] = useState([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
 
-  const activeExam = exams.find((e) => e.id === selectedExamId);
+  const activeExam = exams.find((e) => String(e.id) === String(selectedExamId));
 
   useEffect(() => {
     if (!selectedExamId && exams.length > 0) {
@@ -22,10 +29,21 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
     try {
       const { data, error } = await supabase
         .from('exam_sessions')
-        .select('id, exam_id, student_id, student_name, class_name, answered_count, total_questions, remaining_seconds, extra_minutes, status, last_active, started_at')
+        .select(
+          'id, exam_id, student_id, student_name, class_name, answered_count, total_questions, remaining_seconds, extra_minutes, status, last_active, started_at'
+        )
         .eq('exam_id', selectedExamId);
+
       if (!error && data) {
-        setSessions(data);
+        const latestByStudent = {};
+        data.forEach((row) => {
+          const key = String(row.student_id);
+          const prev = latestByStudent[key];
+          if (!prev || new Date(row.last_active || 0) >= new Date(prev.last_active || 0)) {
+            latestByStudent[key] = row;
+          }
+        });
+        setSessions(Object.values(latestByStudent));
       }
     } catch (err) {
       console.error('Gagal mengambil sesi live:', err);
@@ -36,11 +54,15 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
 
   useEffect(() => {
     fetchSessions();
+    const interval = setInterval(() => {
+      fetchSessions();
+    }, 10000); // Auto-refresh setiap 10 detik agar progres siswa yang sedang mengulang ter-update
+    return () => clearInterval(interval);
   }, [fetchSessions]);
 
   const matchedScheduleSlot = (() => {
     for (const sched of schedules) {
-      const found = (sched.slots || []).find((sl) => sl.exam_id === selectedExamId);
+      const found = (sched.slots || []).find((sl) => String(sl.exam_id) === String(selectedExamId));
       if (found) {
         return { exam_date: sched.exam_date, ...found };
       }
@@ -85,22 +107,23 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
     );
   }
 
-  const teacherObj = users.find((u) => u.id === activeExam?.teacher_id);
+  const teacherObj = users.find((u) => String(u.id) === String(activeExam?.teacher_id));
   const targetStudents = activeExam
     ? users
         .filter(
           (u) =>
             u.role === 'siswa' &&
-            u.class_name?.toUpperCase() === activeExam.target_class?.toUpperCase()
+            String(u.class_name || '').trim().toUpperCase() ===
+              String(activeExam.target_class || '').trim().toUpperCase()
         )
-        .sort((a, b) => a.name.localeCompare(b.name))
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
     : [];
 
-  const examSubmissions = submissions.filter((s) => s.exam_id === selectedExamId);
+  const examSubmissions = submissions.filter((s) => String(s.exam_id) === String(selectedExamId));
 
   const attendanceRows = targetStudents.map((stu, idx) => {
-    const sub = examSubmissions.find((s) => s.student_id === stu.id);
-    const sess = sessions.find((s) => s.student_id === stu.id);
+    const sub = examSubmissions.find((s) => String(s.student_id) === String(stu.id));
+    const sess = sessions.find((s) => String(s.student_id) === String(stu.id));
 
     let statusCode = 'ALPA';
     let statusLabel = 'Tidak Hadir / Belum Login';
@@ -124,6 +147,21 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
         (sub.violations?.length || 0) > 0
           ? `Tercatat ${sub.violations.length}x peringatan`
           : 'Tertib / Normal';
+    } else if (sub && sub.status === 'terminated' && sub.allow_retake) {
+      statusCode = 'HADIR_PROSES';
+      if (sess) {
+        statusLabel = 'Hadir (Mengulang — Sedang Mengerjakan)';
+        timeInfo = sess.started_at
+          ? new Date(sess.started_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+          : 'Aktif';
+        note = `Ujian Ulang • Terjawab ${sess.answered_count || 0}/${activeExam?.questions?.length || 0} soal`;
+      } else {
+        statusLabel = 'Hadir (Sedang Proses Ujian Ulang)';
+        timeInfo = sub.submitted_at
+          ? new Date(sub.submitted_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+          : 'Aktif';
+        note = 'Diberi izin mengulang ujian oleh pengawas/admin';
+      }
     } else if (sess) {
       statusCode = 'HADIR_PROSES';
       statusLabel = 'Hadir (Sedang Mengerjakan)';
@@ -140,7 +178,7 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
       statusLabel,
       timeInfo,
       note,
-      score: sub ? sub.total_score : '-',
+      score: sub && !(sub.status === 'terminated' && sub.allow_retake) ? sub.total_score : '-',
     };
   });
 
@@ -148,6 +186,7 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
   const totalPresent = attendanceRows.filter((r) => r.statusCode !== 'ALPA').length;
   const totalAbsent = totalRegistered - totalPresent;
   const totalCompleted = attendanceRows.filter((r) => r.statusCode === 'HADIR_SELESAI').length;
+  const totalInProgress = attendanceRows.filter((r) => r.statusCode === 'HADIR_PROSES').length;
   const totalTerminated = attendanceRows.filter((r) => r.statusCode === 'DIHENTIKAN').length;
 
   const handlePrintBeritaAcaraPDF = () => {
@@ -181,7 +220,13 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
           <td>${r.student.name}</td>
           <td style="text-align:center;">${r.student.class_name || '-'}</td>
           <td style="text-align:center; font-weight:bold; color:${
-            r.statusCode === 'ALPA' ? '#b91c1c' : r.statusCode === 'DIHENTIKAN' ? '#c2410c' : '#15803d'
+            r.statusCode === 'ALPA'
+              ? '#b91c1c'
+              : r.statusCode === 'DIHENTIKAN'
+              ? '#c2410c'
+              : r.statusCode === 'HADIR_PROSES'
+              ? '#0369a1'
+              : '#15803d'
           };">${r.statusLabel}</td>
           <td style="text-align:center;">${r.timeInfo}</td>
           <td>${r.note}</td>
@@ -259,8 +304,8 @@ export default function BeritaAcaraAttendancePanel({ exams, users, submissions, 
           <strong>Rekapitulasi Kehadiran Peserta Ujian (Otomatis Sistem):</strong>
           <table class="summary-table">
             <tr><td style="width:240px;">a. Jumlah Peserta Terdaftar</td><td style="width:12px;">:</td><td><strong>${totalRegistered}</strong> Orang</td></tr>
-            <tr><td>b. Jumlah Peserta Hadir</td><td>:</td><td><strong>${totalPresent}</strong> Orang (Selesai: ${totalCompleted}, Dihentikan Paksa: ${totalTerminated})</td></tr>
-            <tr><td>c. Jumlah Peserta Tidak Hadir</td><td>:</td><td><strong>${totalAbsent}</strong> Orang</td></tr>
+            <tr><td>b. Jumlah Peserta Hadir</td><td style="width:12px;">:</td><td><strong>${totalPresent}</strong> Orang (Selesai: ${totalCompleted}${totalInProgress > 0 ? `, Sedang Mengerjakan: ${totalInProgress}` : ''}, Dihentikan Paksa: ${totalTerminated})</td></tr>
+            <tr><td>c. Jumlah Peserta Tidak Hadir</td><td style="width:12px;">:</td><td><strong>${totalAbsent}</strong> Orang</td></tr>
             <tr><td>d. Daftar Peserta Tidak Hadir</td><td>:</td><td>${absentNames || '<em>Nihil (Semua peserta hadir)</em>'}</td></tr>
           </table>
         </div>
