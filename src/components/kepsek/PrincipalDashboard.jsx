@@ -26,8 +26,9 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
   const [gradeSubjectFilter, setGradeSubjectFilter] = useState('ALL');
   const [kkmThreshold, setKkmThreshold] = useState(75);
 
-  // Live Monitoring (Mode Lihat Saja)
-  const [liveExamFilter, setLiveExamFilter] = useState('ALL');
+  // Live Monitoring (Filter berdasarkan Mata Pelajaran & Kelas saja)
+  const [liveSubjectFilter, setLiveSubjectFilter] = useState('ALL');
+  const [liveClassFilter, setLiveClassFilter] = useState('ALL');
   const [liveSessions, setLiveSessions] = useState([]);
   const [loadingLive, setLoadingLive] = useState(false);
 
@@ -264,7 +265,7 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Rekap Nilai Ujian - Kepala Sekolah</title>
+        <title>Rekap Nilai Ujian - Kepala Madrasah</title>
         <style>
           body { font-family: Arial, Helvetica, sans-serif; padding: 24px; color: #1e293b; }
           .header { text-align: center; border-bottom: 3px double #1e293b; padding-bottom: 10px; margin-bottom: 14px; }
@@ -289,7 +290,7 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
       </head>
       <body>
         <div class="header">
-          <h1>MTs Subanul Yaum</h1>
+          <h1>MTS SUBANUL YAUM</h1>
           <p>Laporan Rekapitulasi Nilai Ujian Online (Kelas: ${gradeClassFilter} | Mapel: ${gradeSubjectFilter} | KKM: ${kkmThreshold})</p>
         </div>
         <div class="stats-box">
@@ -329,9 +330,46 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
     printWindow.document.close();
   };
 
-  const filteredLiveSessions = liveSessions.filter((s) =>
-    liveExamFilter === 'ALL' ? true : s.exam_id === liveExamFilter
-  );
+  // ==================== FILTER LIVE MONITORING (BERDASARKAN MAPEL & KELAS SAJA) ====================
+  const availableLiveSubjects = useMemo(() => {
+    const set = new Set();
+    exams.forEach((ex) => {
+      if (ex.subject) set.add(String(ex.subject).trim());
+    });
+    liveSessions.forEach((sess) => {
+      const ex = exams.find((e) => String(e.id) === String(sess.exam_id));
+      const subj = ex?.subject || sess.subject;
+      if (subj) set.add(String(subj).trim());
+    });
+    return Array.from(set).sort();
+  }, [exams, liveSessions]);
+
+  const availableLiveClasses = useMemo(() => {
+    const set = new Set();
+    users.forEach((u) => {
+      if (u.role === 'siswa' && u.class_name) {
+        set.add(String(u.class_name).trim().toUpperCase());
+      }
+    });
+    liveSessions.forEach((sess) => {
+      if (sess.class_name) {
+        set.add(String(sess.class_name).trim().toUpperCase());
+      }
+    });
+    return Array.from(set).sort();
+  }, [users, liveSessions]);
+
+  const filteredLiveSessions = useMemo(() => {
+    return liveSessions.filter((sess) => {
+      const ex = exams.find((e) => String(e.id) === String(sess.exam_id));
+      const sessionSubject = String(ex?.subject || sess.subject || '').trim();
+      const sessionClass = String(sess.class_name || '').trim().toUpperCase();
+
+      if (liveSubjectFilter !== 'ALL' && sessionSubject !== liveSubjectFilter) return false;
+      if (liveClassFilter !== 'ALL' && sessionClass !== liveClassFilter) return false;
+      return true;
+    });
+  }, [liveSessions, exams, liveSubjectFilter, liveClassFilter]);
 
   return (
     <div className="space-y-6">
@@ -339,7 +377,7 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
         <div className="flex items-center gap-2.5">
           <Eye className="w-5 h-5 text-amber-300 shrink-0" />
           <div>
-            <p className="font-bold text-sm">Mode Monitoring Kepala Sekolah (Hanya Lihat & Cetak Laporan)</p>
+            <p className="font-bold text-sm">Mode Monitoring Kepala Madrasah (Hanya Lihat & Cetak Laporan)</p>
             <p className="text-xs text-indigo-200">
               Pantau ringkasan statistik ujian, jadwal, aktivitas peserta secara langsung, grafik analisis nilai, dan berita acara.
             </p>
@@ -553,29 +591,48 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
         </div>
       )}
 
-      {/* TAB 2: LIVE MONITORING */}
+      {/* TAB 2: LIVE MONITORING (FILTER MAPEL & KELAS SAJA) */}
       {tab === 'live' && (
         <div className="space-y-4">
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <select
-                value={liveExamFilter}
-                onChange={(e) => setLiveExamFilter(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
-              >
-                <option value="ALL">Semua Paket Ujian Aktif</option>
-                {exams.map((ex) => (
-                  <option key={ex.id} value={ex.id}>
-                    {ex.title} ({ex.target_class})
-                  </option>
-                ))}
-              </select>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-end justify-between gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 min-w-[260px]">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Filter Mata Pelajaran</label>
+                <select
+                  value={liveSubjectFilter}
+                  onChange={(e) => setLiveSubjectFilter(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
+                >
+                  <option value="ALL">Semua Mata Pelajaran</option>
+                  {availableLiveSubjects.map((subj) => (
+                    <option key={subj} value={subj}>
+                      {subj}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Filter Kelas</label>
+                <select
+                  value={liveClassFilter}
+                  onChange={(e) => setLiveClassFilter(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
+                >
+                  <option value="ALL">Semua Kelas</option>
+                  {availableLiveClasses.map((cls) => (
+                    <option key={cls} value={cls}>
+                      Kelas {cls}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
+
             <button
               type="button"
               disabled={loadingLive}
               onClick={fetchLiveSessions}
-              className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold inline-flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingLive ? 'animate-spin' : ''}`} />
               <span>{loadingLive ? 'Memuat...' : 'Segarkan Data'}</span>
@@ -588,7 +645,7 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
                 <thead className="bg-slate-50 text-slate-600 uppercase border-b border-slate-200">
                   <tr>
                     <th className="px-4 py-3">Siswa & Kelas</th>
-                    <th className="px-4 py-3">Ujian</th>
+                    <th className="px-4 py-3">Mata Pelajaran & Ujian</th>
                     <th className="px-4 py-3">Progres Jawaban</th>
                     <th className="px-4 py-3">Sisa Waktu</th>
                     <th className="px-4 py-3">Status</th>
@@ -596,15 +653,20 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredLiveSessions.map((sess) => {
-                    const ex = exams.find((e) => e.id === sess.exam_id);
+                    const ex = exams.find((e) => String(e.id) === String(sess.exam_id));
                     const mins = Math.floor((sess.remaining_seconds || 0) / 60);
                     return (
                       <tr key={sess.id} className="hover:bg-slate-50">
                         <td className="px-4 py-3">
                           <p className="font-bold text-slate-800">{sess.student_name}</p>
-                          <p className="text-slate-500">{sess.class_name}</p>
+                          <p className="text-slate-500 font-semibold">{sess.class_name || '-'}</p>
                         </td>
-                        <td className="px-4 py-3 font-medium text-slate-700">{ex?.title || '-'}</td>
+                        <td className="px-4 py-3">
+                          <span className="text-[11px] font-bold text-indigo-600 uppercase block">
+                            {ex?.subject || sess.subject || '-'}
+                          </span>
+                          <span className="font-medium text-slate-700">{ex?.title || '-'}</span>
+                        </td>
                         <td className="px-4 py-3 font-bold text-indigo-700">
                           {sess.answered_count || 0} / {sess.total_questions || 0} Soal
                         </td>
@@ -630,7 +692,7 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
                   {filteredLiveSessions.length === 0 && (
                     <tr>
                       <td colSpan="5" className="text-center py-8 text-slate-400">
-                        Belum ada aktivitas sesi ujian yang tercatat.
+                        Belum ada aktivitas sesi ujian pada filter mata pelajaran / kelas yang dipilih.
                       </td>
                     </tr>
                   )}
