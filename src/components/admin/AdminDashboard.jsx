@@ -3042,7 +3042,7 @@ export default function AdminDashboard({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">
                   1. Pilih Kelas Tujuan (Wajib)
@@ -3101,89 +3101,11 @@ export default function AdminDashboard({
                 </select>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  3. Filter Paket Ujian
-                </label>
-                <select
-                  disabled={!isGradeClassSelected}
-                  value={gradeExamFilter}
-                  onChange={(e) => setGradeExamFilter(e.target.value)}
-                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold ${
-                    !isGradeClassSelected
-                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
-                      : 'border-slate-300 text-slate-700 bg-white'
-                  }`}
-                >
-                  {!isGradeClassSelected ? (
-                    <option value="ALL">Pilih kelas terlebih dahulu...</option>
-                  ) : (
-                    <>
-                      <option value="ALL">Semua Paket Ujian</option>
-                      {availableGradeClassExams.map((ex) => (
-                        <option key={ex.id} value={ex.id}>
-                          {ex.title} ({ex.target_class})
-                        </option>
-                      ))}
-                    </>
-                  )}
-                </select>
-              </div>
+            
             </div>
           </div>
 
-          <div className="bg-indigo-50/70 border border-indigo-200 p-4 rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div>
-              <h3 className="font-bold text-indigo-950 text-sm flex items-center gap-1.5">
-                <Printer className="w-4 h-4 text-indigo-600" />
-                <span>Cetak Rapor Nilai Per Siswa (PDF)</span>
-              </h3>
-              <p className="text-xs text-indigo-700 mt-0.5">Cetak lembar rapor nilai seluruh mata pelajaran milik satu siswa.</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={reportClassFilter}
-                onChange={(e) => {
-                  setReportClassFilter(e.target.value);
-                  setReportStudentId('');
-                }}
-                className="px-3 py-2 rounded-xl border border-indigo-300 bg-white text-xs font-bold text-slate-700"
-              >
-                <option value="">-- Pilih Kelas --</option>
-                {availableClasses.map((cls) => (
-                  <option key={cls} value={cls}>
-                    Kelas {cls}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={reportStudentId}
-                onChange={(e) => setReportStudentId(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-indigo-300 bg-white text-xs font-bold text-slate-700 min-w-[180px]"
-              >
-                <option value="">-- Pilih Nama Siswa --</option>
-                {users
-                  .filter((u) => u.role === 'siswa' && (!reportClassFilter || u.class_name === reportClassFilter))
-                  .sort((a, b) => a.name.localeCompare(b.name))
-                  .map((stu) => (
-                    <option key={stu.id} value={stu.id}>
-                      {stu.name} ({stu.class_name})
-                    </option>
-                  ))}
-              </select>
-
-              <button
-                type="button"
-                disabled={!reportStudentId}
-                onClick={() => handlePrintStudentReportPDF(reportStudentId)}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Cetak PDF Siswa</span>
-              </button>
-            </div>
-          </div>
+        
 
           {!isGradeClassSelected ? (
             <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
