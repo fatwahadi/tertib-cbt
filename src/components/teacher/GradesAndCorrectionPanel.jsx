@@ -15,10 +15,10 @@ import {
 import MathText from '../common/MathText';
 
 export default function GradesAndCorrectionPanel({
-  exams,
-  myExams,
-  mySubmissions,
-  users,
+  exams = [],
+  myExams = [],
+  mySubmissions = [],
+  users = [],
   openEssayGradingModal,
   refreshData,
   showToast,
@@ -26,8 +26,8 @@ export default function GradesAndCorrectionPanel({
   // Sub-tab utama: 'list' (Daftar Nilai Siswa) | 'analysis' (Analisis Butir Soal)
   const [subTab, setSubTab] = useState('list');
 
-  // Filter utama (Kelas & Mata Pelajaran)
-  const [gradeClassFilter, setGradeClassFilter] = useState('ALL');
+  // Filter utama: Wajib pilih kelas terlebih dahulu ('') sebelum menampilkan data!
+  const [gradeClassFilter, setGradeClassFilter] = useState('');
   const [gradeSubjectFilter, setGradeSubjectFilter] = useState('ALL');
 
   // Filter status cepat & KKM
@@ -52,12 +52,14 @@ export default function GradesAndCorrectionPanel({
   const [draftAnswerKeys, setDraftAnswerKeys] = useState([]);
   const [recalculatingKey, setRecalculatingKey] = useState(false);
 
+  const isClassSelected = Boolean(gradeClassFilter);
+
   // Helper mengambil objek exam beserta array questions secara on-demand & ternormalisasi skala 100
   const getFullExam = async (examId) => {
     if (!examId) return null;
     if (fullExamsCache[examId]) return fullExamsCache[examId];
 
-    const localExam = exams.find((e) => e.id === examId);
+    const localExam = exams.find((e) => String(e.id) === String(examId));
     if (localExam && Array.isArray(localExam.questions)) {
       const normalized = {
         ...localExam,
@@ -88,47 +90,87 @@ export default function GradesAndCorrectionPanel({
     return localExam || null;
   };
 
-  // Daftar kelas & mapel yang tersedia
+  // Daftar kelas yang tersedia (dinormalisasi uppercase)
   const availableGradeClasses = useMemo(() => {
-    const fromSubs = mySubmissions.map((s) => users.find((u) => u.id === s.student_id)?.class_name);
-    const fromExams = myExams.map((e) => e.target_class);
-    return [...new Set([...fromSubs, ...fromExams].filter(Boolean))].sort();
+    const set = new Set();
+    mySubmissions.forEach((s) => {
+      const cls = users.find((u) => String(u.id) === String(s.student_id))?.class_name;
+      if (cls) set.add(String(cls).trim().toUpperCase());
+    });
+    myExams.forEach((e) => {
+      const raw = String(e.target_class || '').trim().toUpperCase();
+      if (!raw) return;
+      raw.split(/[,;/]+/).forEach((part) => {
+        const clean = part.trim();
+        if (clean) set.add(clean);
+      });
+    });
+    return Array.from(set).sort();
   }, [mySubmissions, myExams, users]);
 
-  const availableGradeSubjects = useMemo(
-    () => [...new Set(myExams.map((e) => e.subject).filter(Boolean))].sort(),
-    [myExams]
-  );
+  // Daftar mapel khusus kelas yang sedang dipilih
+  const availableGradeSubjects = useMemo(() => {
+    if (!isClassSelected) return [];
+    const set = new Set();
+    myExams.forEach((e) => {
+      const target = String(e.target_class || '').toUpperCase();
+      const tokens = target.split(/[,;/\s]+/).filter(Boolean);
+      if (target === gradeClassFilter || tokens.includes(gradeClassFilter)) {
+        if (e.subject) set.add(e.subject);
+      }
+    });
+    mySubmissions.forEach((s) => {
+      const stuCls = String(
+        users.find((u) => String(u.id) === String(s.student_id))?.class_name || ''
+      )
+        .trim()
+        .toUpperCase();
+      if (stuCls === gradeClassFilter) {
+        const ex = exams.find((e) => String(e.id) === String(s.exam_id));
+        if (ex?.subject) set.add(ex.subject);
+      }
+    });
+    return Array.from(set).sort();
+  }, [isClassSelected, gradeClassFilter, myExams, mySubmissions, users, exams]);
 
   // Paket ujian yang cocok dengan filter Kelas & Mapel saat ini
   const matchingExams = useMemo(() => {
+    if (!isClassSelected) return [];
     return myExams.filter((ex) => {
-      if (gradeClassFilter !== 'ALL' && ex.target_class !== gradeClassFilter) return false;
+      const target = String(ex.target_class || '').toUpperCase();
+      const tokens = target.split(/[,;/\s]+/).filter(Boolean);
+      if (target !== gradeClassFilter && !tokens.includes(gradeClassFilter)) return false;
       if (gradeSubjectFilter !== 'ALL' && ex.subject !== gradeSubjectFilter) return false;
       return true;
     });
-  }, [myExams, gradeClassFilter, gradeSubjectFilter]);
+  }, [isClassSelected, myExams, gradeClassFilter, gradeSubjectFilter]);
 
-  // Filter dasar submission berdasarkan Kelas dan Mata Pelajaran
+  // Filter dasar submission berdasarkan Kelas (wajib dipilih) dan Mata Pelajaran
   const baseFilteredSubmissions = useMemo(() => {
+    if (!isClassSelected) return [];
     return mySubmissions.filter((sub) => {
-      const stu = users.find((u) => u.id === sub.student_id);
-      const ex = exams.find((e) => e.id === sub.exam_id);
-      if (gradeClassFilter !== 'ALL' && stu?.class_name !== gradeClassFilter) return false;
+      const stu = users.find((u) => String(u.id) === String(sub.student_id));
+      const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
+      const stuCls = String(stu?.class_name || '').trim().toUpperCase();
+      if (stuCls !== gradeClassFilter) return false;
       if (gradeSubjectFilter !== 'ALL' && ex?.subject !== gradeSubjectFilter) return false;
       return true;
     });
-  }, [mySubmissions, users, exams, gradeClassFilter, gradeSubjectFilter]);
+  }, [isClassSelected, mySubmissions, users, exams, gradeClassFilter, gradeSubjectFilter]);
 
-  // Daftar siswa yang BELUM mengerjakan (aktif jika filter Kelas dipilih)
+  // Daftar siswa yang BELUM mengerjakan pada kelas yang dipilih
   const notSubmittedStudents = useMemo(() => {
-    if (gradeClassFilter === 'ALL') return [];
-    const classStudents = users.filter((u) => u.role === 'siswa' && u.class_name === gradeClassFilter);
-    const submittedIds = new Set(baseFilteredSubmissions.map((s) => s.student_id));
+    if (!isClassSelected) return [];
+    const classStudents = users.filter(
+      (u) =>
+        u.role === 'siswa' &&
+        String(u.class_name || '').trim().toUpperCase() === gradeClassFilter
+    );
+    const submittedIds = new Set(baseFilteredSubmissions.map((s) => String(s.student_id)));
     return classStudents
-      .filter((stu) => !submittedIds.has(stu.id))
+      .filter((stu) => !submittedIds.has(String(stu.id)))
       .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-  }, [gradeClassFilter, users, baseFilteredSubmissions]);
+  }, [isClassSelected, gradeClassFilter, users, baseFilteredSubmissions]);
 
   // Statistik ringkas untuk badge filter status cepat
   const statusCounts = useMemo(() => {
@@ -151,7 +193,7 @@ export default function GradesAndCorrectionPanel({
 
   // Daftar submission akhir setelah filter status cepat
   const finalFilteredSubmissions = useMemo(() => {
-    if (statusFilter === 'NOT_SUBMITTED') return [];
+    if (!isClassSelected || statusFilter === 'NOT_SUBMITTED') return [];
     return baseFilteredSubmissions
       .filter((sub) => {
         const score = Number(sub.total_score) || 0;
@@ -162,13 +204,13 @@ export default function GradesAndCorrectionPanel({
         return true;
       })
       .sort((a, b) => {
-        const stuA = users.find((u) => u.id === a.student_id);
-        const stuB = users.find((u) => u.id === b.student_id);
+        const stuA = users.find((u) => String(u.id) === String(a.student_id));
+        const stuB = users.find((u) => String(u.id) === String(b.student_id));
         const clsCmp = (stuA?.class_name || '').localeCompare(stuB?.class_name || '');
         if (clsCmp !== 0) return clsCmp;
         return (stuA?.name || '').localeCompare(stuB?.name || '');
       });
-  }, [baseFilteredSubmissions, statusFilter, kkmValue, users]);
+  }, [isClassSelected, baseFilteredSubmissions, statusFilter, kkmValue, users]);
 
   // Buka Modal Detail Per Orangan
   const handleOpenStudentDetail = async (sub) => {
@@ -177,7 +219,7 @@ export default function GradesAndCorrectionPanel({
       showToast('Gagal memuat daftar butir soal ujian.', 'error');
       return;
     }
-    const student = users.find((u) => u.id === sub.student_id);
+    const student = users.find((u) => String(u.id) === String(sub.student_id));
     setOnlyWrongToggle(false);
     setEditingKeyQId(null);
     setDraftAnswerKeys([]);
@@ -185,7 +227,7 @@ export default function GradesAndCorrectionPanel({
     setDetailModalData({ sub, exam: fullExam, student });
   };
 
-  // Simpan Ralat Kunci Jawaban & Hitung Ulang Nilai Massal Satu Paket Ujian (Skala 100 + Gabungan 60:40)
+  // Simpan Ralat Kunci Jawaban & Hitung Ulang Nilai Massal Satu Paket Ujian
   const handleSaveCorrectedAnswerKey = async (questionId) => {
     if (!detailModalData || recalculatingKey || draftAnswerKeys.length === 0) return;
     const targetExam = detailModalData.exam;
@@ -219,12 +261,10 @@ export default function GradesAndCorrectionPanel({
 
     setRecalculatingKey(true);
     try {
-      // 1. Buat array questions baru dengan kunci jawaban yang telah diralat
       const updatedQuestions = currentQuestions.map((q) =>
         q.id === questionId ? { ...q, correctAnswer: normalizedNewKey } : q
       );
 
-      // 2. Simpan perubahan kunci jawaban ke tabel exams
       const { error: examUpdateErr } = await supabase
         .from('exams')
         .update({ questions: updatedQuestions })
@@ -235,7 +275,6 @@ export default function GradesAndCorrectionPanel({
         return;
       }
 
-      // 3. Ambil seluruh submissions milik paket ujian ini saja
       const { data: examSubs, error: subsFetchErr } = await supabase
         .from('submissions')
         .select('id, answers, pg_score, essay_score, essay_detail, is_essay_graded, total_score')
@@ -246,7 +285,6 @@ export default function GradesAndCorrectionPanel({
         return;
       }
 
-      // 4. Hitung ulang seluruh siswa memakai standar 100 Objektif + 100 Esai (60% : 40%)
       let changedCount = 0;
       let updatedActiveSub = detailModalData.sub;
       const updatePromises = [];
@@ -282,7 +320,6 @@ export default function GradesAndCorrectionPanel({
         await Promise.all(updatePromises);
       }
 
-      // 5. Perbarui cache lokal & state modal agar UI langsung berubah seketika
       const updatedExamObj = { ...targetExam, questions: updatedQuestions };
       setFullExamsCache((prev) => ({ ...prev, [targetExam.id]: updatedExamObj }));
       setDetailModalData((prev) =>
@@ -361,16 +398,16 @@ export default function GradesAndCorrectionPanel({
     };
   };
 
-  // Target ujian untuk tab Analisis Butir Soal (ambil dari filter Kelas + Mapel)
+  // Target ujian untuk tab Analisis Butir Soal
   const activeAnalysisExam = useMemo(() => {
+    if (!isClassSelected) return null;
     if (matchingExams.length === 1) return matchingExams[0];
-    if (gradeClassFilter !== 'ALL' && gradeSubjectFilter !== 'ALL' && matchingExams.length > 0) {
+    if (gradeSubjectFilter !== 'ALL' && matchingExams.length > 0) {
       return matchingExams[0];
     }
     return null;
-  }, [matchingExams, gradeClassFilter, gradeSubjectFilter]);
+  }, [isClassSelected, matchingExams, gradeSubjectFilter]);
 
-  // Muat soal ketika guru berpindah ke tab Analisis Butir Soal
   const handleSwitchToAnalysis = async () => {
     setSubTab('analysis');
     if (activeAnalysisExam?.id) {
@@ -380,12 +417,16 @@ export default function GradesAndCorrectionPanel({
 
   // Hitung Analisis Butir Soal
   const itemAnalysisRows = useMemo(() => {
-    if (subTab !== 'analysis' || !activeAnalysisExam?.id) return [];
-    const rawExamObj = fullExamsCache[activeAnalysisExam.id] || exams.find((e) => e.id === activeAnalysisExam.id);
+    if (!isClassSelected || subTab !== 'analysis' || !activeAnalysisExam?.id) return [];
+    const rawExamObj =
+      fullExamsCache[activeAnalysisExam.id] ||
+      exams.find((e) => String(e.id) === String(activeAnalysisExam.id));
     if (!rawExamObj || !Array.isArray(rawExamObj.questions)) return [];
 
     const normalizedQuestions = normalizeQuestionsScale100(rawExamObj.questions);
-    const relevantSubs = baseFilteredSubmissions.filter((s) => s.exam_id === rawExamObj.id);
+    const relevantSubs = baseFilteredSubmissions.filter(
+      (s) => String(s.exam_id) === String(rawExamObj.id)
+    );
     if (relevantSubs.length === 0) return [];
 
     return normalizedQuestions.map((q, idx) => {
@@ -437,7 +478,7 @@ export default function GradesAndCorrectionPanel({
         difficultyColor,
       };
     });
-  }, [subTab, activeAnalysisExam, fullExamsCache, exams, baseFilteredSubmissions]);
+  }, [isClassSelected, subTab, activeAnalysisExam, fullExamsCache, exams, baseFilteredSubmissions]);
 
   const handleDeleteSubmission = async (subId, studentName) => {
     if (!window.confirm(`Hapus hasil nilai ujian milik "${studentName}"? Siswa dapat mengerjakan ulang setelah dihapus.`)) {
@@ -458,6 +499,10 @@ export default function GradesAndCorrectionPanel({
   };
 
   const exportGradesToExcel = () => {
+    if (!isClassSelected) {
+      showToast('Silakan pilih kelas terlebih dahulu sebelum mengunduh rekap nilai.', 'error');
+      return;
+    }
     const targetList = finalFilteredSubmissions;
     if (targetList.length === 0) {
       showToast('Tidak ada data nilai pada filter yang dipilih untuk diunduh.', 'error');
@@ -465,8 +510,8 @@ export default function GradesAndCorrectionPanel({
     }
 
     const rows = targetList.map((sub, idx) => {
-      const stu = users.find((u) => u.id === sub.student_id);
-      const ex = exams.find((e) => e.id === sub.exam_id);
+      const stu = users.find((u) => String(u.id) === String(sub.student_id));
+      const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
       const score = Number(sub.total_score) || 0;
       return {
         No: idx + 1,
@@ -486,14 +531,10 @@ export default function GradesAndCorrectionPanel({
       };
     });
 
-    let filterTag = 'Semua_Data';
-    if (gradeClassFilter !== 'ALL' && gradeSubjectFilter !== 'ALL') {
-      filterTag = `Kelas_${gradeClassFilter}_${gradeSubjectFilter.replace(/\s+/g, '_')}`;
-    } else if (gradeClassFilter !== 'ALL') {
-      filterTag = `Kelas_${gradeClassFilter}`;
-    } else if (gradeSubjectFilter !== 'ALL') {
-      filterTag = `Mapel_${gradeSubjectFilter.replace(/\s+/g, '_')}`;
-    }
+    const filterTag =
+      gradeSubjectFilter !== 'ALL'
+        ? `Kelas_${gradeClassFilter}_${gradeSubjectFilter.replace(/\s+/g, '_')}`
+        : `Kelas_${gradeClassFilter}`;
 
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
@@ -510,52 +551,61 @@ export default function GradesAndCorrectionPanel({
           <div>
             <h2 className="font-bold text-slate-800 text-sm">Rekap Nilai, Evaluasi Jawaban & Koreksi</h2>
             <p className="text-xs text-slate-500">
-              Skala 100 Objektif + Skala 100 Esai (Proporsi Akhir Campuran: <b>60% Objektif + 40% Esai</b>).
+              Pilih kelas terlebih dahulu untuk menampilkan rekap nilai (Proporsi Campuran: <b>60% Objektif + 40% Esai</b>).
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200">
-              <span className="text-xs font-bold text-slate-600">KKM:</span>
-              <input
-                type="number"
-                min="0"
-                max="100"
-                value={kkmValue}
-                onChange={(e) => setKkmValue(Number(e.target.value) || 0)}
-                className="w-12 bg-white border border-slate-300 rounded-lg text-center text-xs font-extrabold text-indigo-700 py-0.5"
-              />
+          {isClassSelected && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200">
+                <span className="text-xs font-bold text-slate-600">KKM:</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={kkmValue}
+                  onChange={(e) => setKkmValue(Number(e.target.value) || 0)}
+                  className="w-12 bg-white border border-slate-300 rounded-lg text-center text-xs font-extrabold text-indigo-700 py-0.5"
+                />
+              </div>
+              <button
+                onClick={exportGradesToExcel}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-sm transition"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Download Excel ({finalFilteredSubmissions.length})</span>
+              </button>
             </div>
-            <button
-              onClick={exportGradesToExcel}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-sm transition"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>Download Excel ({finalFilteredSubmissions.length})</span>
-            </button>
-          </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">1. Filter Kelas</label>
+            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+              1. Pilih Kelas Tujuan (Wajib)
+            </label>
             <select
               value={gradeClassFilter}
               onChange={async (e) => {
                 const val = e.target.value;
                 setGradeClassFilter(val);
+                setGradeSubjectFilter('ALL');
                 setStatusFilter('ALL');
-                if (subTab === 'analysis' && val !== 'ALL') {
-                  const target = myExams.find(
-                    (ex) =>
-                      ex.target_class === val &&
-                      (gradeSubjectFilter === 'ALL' || ex.subject === gradeSubjectFilter)
-                  );
+                if (subTab === 'analysis' && val) {
+                  const target = myExams.find((ex) => {
+                    const targetCls = String(ex.target_class || '').toUpperCase();
+                    const tokens = targetCls.split(/[,;/\s]+/).filter(Boolean);
+                    return targetCls === val || tokens.includes(val);
+                  });
                   if (target) await getFullExam(target.id);
                 }
               }}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
+              className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold outline-none transition ${
+                !isClassSelected
+                  ? 'bg-amber-50/70 border-amber-400 ring-2 ring-amber-200 text-slate-800'
+                  : 'border-slate-300 text-slate-700 bg-white'
+              }`}
             >
-              <option value="ALL">Semua Kelas ({mySubmissions.length} Data)</option>
+              <option value="">-- Pilih Kelas Terlebih Dahulu --</option>
               {availableGradeClasses.map((cls) => (
                 <option key={cls} value={cls}>
                   Kelas {cls}
@@ -565,398 +615,420 @@ export default function GradesAndCorrectionPanel({
           </div>
 
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">2. Filter Mata Pelajaran</label>
+            <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+              2. Filter Mata Pelajaran
+            </label>
             <select
+              disabled={!isClassSelected}
               value={gradeSubjectFilter}
               onChange={async (e) => {
                 const val = e.target.value;
                 setGradeSubjectFilter(val);
                 if (subTab === 'analysis' && val !== 'ALL') {
-                  const target = myExams.find(
-                    (ex) =>
-                      ex.subject === val &&
-                      (gradeClassFilter === 'ALL' || ex.target_class === gradeClassFilter)
-                  );
+                  const target = myExams.find((ex) => {
+                    const targetCls = String(ex.target_class || '').toUpperCase();
+                    const tokens = targetCls.split(/[,;/\s]+/).filter(Boolean);
+                    return ex.subject === val && (targetCls === gradeClassFilter || tokens.includes(gradeClassFilter));
+                  });
                   if (target) await getFullExam(target.id);
                 }
               }}
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
+              className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold ${
+                !isClassSelected
+                  ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                  : 'border-slate-300 text-slate-700 bg-white'
+              }`}
             >
-              <option value="ALL">Semua Mata Pelajaran</option>
-              {availableGradeSubjects.map((subj) => (
-                <option key={subj} value={subj}>
-                  {subj}
-                </option>
-              ))}
+              {!isClassSelected ? (
+                <option value="ALL">Pilih kelas terlebih dahulu...</option>
+              ) : (
+                <>
+                  <option value="ALL">Semua Mata Pelajaran (Kelas {gradeClassFilter})</option>
+                  {availableGradeSubjects.map((subj) => (
+                    <option key={subj} value={subj}>
+                      {subj}
+                    </option>
+                  ))}
+                </>
+              )}
             </select>
           </div>
         </div>
       </div>
 
-      {/* NAVIGASI SUB-TAB: DAFTAR NILAI SISWA vs ANALISIS BUTIR SOAL */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex bg-slate-200/80 p-1 rounded-xl">
-          <button
-            type="button"
-            onClick={() => setSubTab('list')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-              subTab === 'list' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>Daftar Nilai Siswa ({baseFilteredSubmissions.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleSwitchToAnalysis}
-            className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-              subTab === 'analysis' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            <span>Analisis Butir Soal</span>
-          </button>
+      {/* JIKA KELAS BELUM DIPILIH, TAMPILKAN PANDUAN & JANGAN MUAT TABEL DATA */}
+      {!isClassSelected ? (
+        <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
+          <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+            <Users className="w-6 h-6" />
+          </div>
+          <h3 className="font-bold text-slate-800 text-sm sm:text-base">
+            Silakan Pilih Kelas Terlebih Dahulu
+          </h3>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            Klik dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> di atas untuk melihat daftar nilai, koreksi esai, maupun analisis butir soal kelas tujuan.
+          </p>
         </div>
-
-        {/* FILTER STATUS CEPAT (Hanya di sub-tab Daftar Nilai Siswa) */}
-        {subTab === 'list' && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-bold text-slate-400 mr-1 inline-flex items-center gap-1">
-              <Filter className="w-3 h-3" /> Status:
-            </span>
-            {[
-              { id: 'ALL', label: `Semua (${statusCounts.all})`, activeCls: 'bg-slate-800 text-white' },
-              {
-                id: 'PENDING_ESSAY',
-                label: `Perlu Koreksi Esai (${statusCounts.pendingEssay})`,
-                activeCls: 'bg-amber-600 text-white',
-              },
-              {
-                id: 'PASSED',
-                label: `Tuntas ≥ ${kkmValue} (${statusCounts.passed})`,
-                activeCls: 'bg-emerald-600 text-white',
-              },
-              {
-                id: 'FAILED',
-                label: `Belum Tuntas < ${kkmValue} (${statusCounts.failed})`,
-                activeCls: 'bg-rose-600 text-white',
-              },
-              ...(gradeClassFilter !== 'ALL'
-                ? [
-                    {
-                      id: 'NOT_SUBMITTED',
-                      label: `Belum Mengerjakan (${statusCounts.notSubmitted})`,
-                      activeCls: 'bg-slate-600 text-white',
-                    },
-                  ]
-                : []),
-            ].map((pill) => (
+      ) : (
+        <>
+          {/* NAVIGASI SUB-TAB: DAFTAR NILAI SISWA vs ANALISIS BUTIR SOAL */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex bg-slate-200/80 p-1 rounded-xl">
               <button
-                key={pill.id}
                 type="button"
-                onClick={() => setStatusFilter(pill.id)}
-                className={`px-3 py-1.5 rounded-full text-[11px] font-bold border transition ${
-                  statusFilter === pill.id
-                    ? `${pill.activeCls} border-transparent shadow-2xs`
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                onClick={() => setSubTab('list')}
+                className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                  subTab === 'list' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {pill.label}
+                <Users className="w-3.5 h-3.5" />
+                <span>Daftar Nilai Siswa ({baseFilteredSubmissions.length})</span>
               </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* KONTEN SUB-TAB 1: DAFTAR NILAI SISWA */}
-      {subTab === 'list' && (
-        <>
-          {statusFilter === 'NOT_SUBMITTED' ? (
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center gap-2 text-xs font-bold text-slate-700">
-                <UserX className="w-4 h-4 text-rose-500" />
-                <span>Daftar Siswa Belum Mengerjakan ({notSubmittedStudents.length} Siswa)</span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
-                    <tr>
-                      <th className="px-4 py-3 w-12">No</th>
-                      <th className="px-4 py-3">No. Peserta / NISN</th>
-                      <th className="px-4 py-3">Nama Siswa</th>
-                      <th className="px-4 py-3">Kelas</th>
-                      <th className="px-4 py-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {notSubmittedStudents.map((stu, idx) => (
-                      <tr key={stu.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 text-xs text-slate-500">{idx + 1}</td>
-                        <td className="px-4 py-3 text-xs font-mono text-slate-600">
-                          {stu.exam_number || stu.username}
-                        </td>
-                        <td className="px-4 py-3 font-bold text-slate-800">{stu.name}</td>
-                        <td className="px-4 py-3 text-xs font-bold text-slate-600">{stu.class_name}</td>
-                        <td className="px-4 py-3">
-                          <span className="px-2.5 py-0.5 bg-slate-100 text-slate-600 rounded-full text-[11px] font-bold">
-                            Belum Mengumpulkan
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                    {notSubmittedStudents.length === 0 && (
-                      <tr>
-                        <td colSpan="5" className="text-center py-8 text-slate-400 text-sm">
-                          Seluruh siswa pada kelas ini sudah mengumpulkan jawaban.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              <button
+                type="button"
+                onClick={handleSwitchToAnalysis}
+                className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                  subTab === 'analysis' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>Analisis Butir Soal</span>
+              </button>
             </div>
-          ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-visible">
-              <div className="overflow-x-auto pt-2">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
-                    <tr>
-                      <th className="px-4 py-3">Siswa & Kelas</th>
-                      <th className="px-4 py-3">Mata Pelajaran & Ujian</th>
-                      <th className="px-4 py-3">Objektif / Esai (Skala 100)</th>
-                      <th className="px-4 py-3">Nilai Akhir (KKM {kkmValue})</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3 text-right">Aksi & Koreksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {finalFilteredSubmissions.map((sub) => {
-                      const stu = users.find((u) => u.id === sub.student_id);
-                      const ex = exams.find((e) => e.id === sub.exam_id);
-                      const score = Number(sub.total_score) || 0;
-                      const isPassed = score >= Number(kkmValue);
 
-                      return (
-                        <tr key={sub.id} className="hover:bg-slate-50">
-                          <td className="px-4 py-3.5">
-                            <p className="font-bold text-slate-800">{stu?.name || 'Siswa'}</p>
-                            <p className="text-xs text-slate-500">
-                              Kelas {stu?.class_name || '-'} • {stu?.exam_number || stu?.username}
-                            </p>
-                            {sub.teacher_note && (
-                              <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">
-                                <MessageSquare className="w-3 h-3" /> Ada catatan guru
+            {/* FILTER STATUS CEPAT (Hanya di sub-tab Daftar Nilai Siswa) */}
+            {subTab === 'list' && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-slate-400 mr-1 inline-flex items-center gap-1">
+                  <Filter className="w-3 h-3" /> Status:
+                </span>
+                {[
+                  { id: 'ALL', label: `Semua (${statusCounts.all})`, activeCls: 'bg-slate-800 text-white' },
+                  {
+                    id: 'PENDING_ESSAY',
+                    label: `Perlu Koreksi Esai (${statusCounts.pendingEssay})`,
+                    activeCls: 'bg-amber-600 text-white',
+                  },
+                  {
+                    id: 'PASSED',
+                    label: `Tuntas ≥ ${kkmValue} (${statusCounts.passed})`,
+                    activeCls: 'bg-emerald-600 text-white',
+                  },
+                  {
+                    id: 'FAILED',
+                    label: `Belum Tuntas < ${kkmValue} (${statusCounts.failed})`,
+                    activeCls: 'bg-rose-600 text-white',
+                  },
+                  {
+                    id: 'NOT_SUBMITTED',
+                    label: `Belum Mengerjakan (${statusCounts.notSubmitted})`,
+                    activeCls: 'bg-slate-600 text-white',
+                  },
+                ].map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setStatusFilter(pill.id)}
+                    className={`px-3 py-1.5 rounded-full text-[11px] font-bold border transition ${
+                      statusFilter === pill.id
+                        ? `${pill.activeCls} border-transparent shadow-2xs`
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* KONTEN SUB-TAB 1: DAFTAR NILAI SISWA */}
+          {subTab === 'list' && (
+            <>
+              {statusFilter === 'NOT_SUBMITTED' ? (
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center gap-2 text-xs font-bold text-slate-700">
+                    <UserX className="w-4 h-4 text-rose-500" />
+                    <span>Daftar Siswa Belum Mengerjakan — Kelas {gradeClassFilter} ({notSubmittedStudents.length} Siswa)</span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                        <tr>
+                          <th className="px-4 py-3 w-12">No</th>
+                          <th className="px-4 py-3">No. Peserta / NISN</th>
+                          <th className="px-4 py-3">Nama Siswa</th>
+                          <th className="px-4 py-3">Kelas</th>
+                          <th className="px-4 py-3">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {notSubmittedStudents.map((stu, idx) => (
+                          <tr key={stu.id} className="hover:bg-slate-50">
+                            <td className="px-4 py-3 text-xs text-slate-500">{idx + 1}</td>
+                            <td className="px-4 py-3 text-xs font-mono text-slate-600">
+                              {stu.exam_number || stu.username}
+                            </td>
+                            <td className="px-4 py-3 font-bold text-slate-800">{stu.name}</td>
+                            <td className="px-4 py-3 text-xs font-bold text-slate-600">{stu.class_name}</td>
+                            <td className="px-4 py-3">
+                              <span className="px-2.5 py-0.5 bg-slate-100 text-slate-600 rounded-full text-[11px] font-bold">
+                                Belum Mengumpulkan
                               </span>
+                            </td>
+                          </tr>
+                        ))}
+                        {notSubmittedStudents.length === 0 && (
+                          <tr>
+                            <td colSpan="5" className="text-center py-8 text-slate-400 text-sm">
+                              Seluruh siswa pada kelas ini sudah mengumpulkan jawaban.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-visible">
+                  <div className="overflow-x-auto pt-2">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                        <tr>
+                          <th className="px-4 py-3">Siswa & Kelas</th>
+                          <th className="px-4 py-3">Mata Pelajaran & Ujian</th>
+                          <th className="px-4 py-3">Objektif / Esai (Skala 100)</th>
+                          <th className="px-4 py-3">Nilai Akhir (KKM {kkmValue})</th>
+                          <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3 text-right">Aksi & Koreksi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {finalFilteredSubmissions.map((sub) => {
+                          const stu = users.find((u) => String(u.id) === String(sub.student_id));
+                          const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
+                          const score = Number(sub.total_score) || 0;
+                          const isPassed = score >= Number(kkmValue);
+
+                          return (
+                            <tr key={sub.id} className="hover:bg-slate-50">
+                              <td className="px-4 py-3.5">
+                                <p className="font-bold text-slate-800">{stu?.name || 'Siswa'}</p>
+                                <p className="text-xs text-slate-500">
+                                  Kelas {stu?.class_name || '-'} • {stu?.exam_number || stu?.username}
+                                </p>
+                                {sub.teacher_note && (
+                                  <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md">
+                                    <MessageSquare className="w-3 h-3" /> Ada catatan guru
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-4 py-3.5">
+                                <span className="text-[11px] font-bold text-indigo-600 uppercase block">{ex?.subject}</span>
+                                <span className="text-slate-700 text-xs font-medium">{ex?.title}</span>
+                              </td>
+                              <td className="px-4 py-3.5 text-xs">
+                                Obj: <b>{sub.pg_score}</b> | Esai: <b>{sub.essay_score}</b>
+                              </td>
+                              <td className="px-4 py-3.5">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`font-extrabold text-base ${
+                                      isPassed ? 'text-emerald-700' : 'text-rose-600'
+                                    }`}
+                                  >
+                                    {score}
+                                  </span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                      isPassed
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-rose-100 text-rose-700'
+                                    }`}
+                                  >
+                                    {isPassed ? 'Tuntas' : 'Remedial'}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="px-4 py-3.5">
+                                {sub.status === 'terminated' ? (
+                                  <span className="px-2 py-0.5 bg-rose-100 text-rose-700 rounded-full text-[11px] font-bold">
+                                    Dihentikan ({sub.violations?.length || 3}x)
+                                  </span>
+                                ) : sub.is_essay_graded ? (
+                                  <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-bold">
+                                    Final
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full text-[11px] font-bold">
+                                    Sementara (Esai Belum)
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  <div className="relative group">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEssayGradingModal(sub)}
+                                      className="p-2 bg-indigo-50 hover:bg-indigo-600 text-indigo-600 hover:text-white rounded-lg transition"
+                                    >
+                                      <CheckSquare className="w-4 h-4" />
+                                    </button>
+                                    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
+                                      Koreksi Esai
+                                      <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800" />
+                                    </span>
+                                  </div>
+
+                                  <div className="relative group">
+                                    <button
+                                      type="button"
+                                      disabled={loadingExamDetail}
+                                      onClick={() => handleOpenStudentDetail(sub)}
+                                      className="p-2 bg-sky-50 hover:bg-sky-600 text-sky-600 hover:text-white rounded-lg transition disabled:opacity-50"
+                                    >
+                                      <Eye className="w-4 h-4" />
+                                    </button>
+                                    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
+                                      Detail Jawaban & Ralat Kunci
+                                      <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800" />
+                                    </span>
+                                  </div>
+
+                                  <div className="relative group">
+                                    <button
+                                      type="button"
+                                      disabled={deletingSubId === sub.id}
+                                      onClick={() => handleDeleteSubmission(sub.id, stu?.name || 'Siswa')}
+                                      className="p-2 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white rounded-lg transition disabled:opacity-50"
+                                    >
+                                      {deletingSubId === sub.id ? (
+                                        <RefreshCw className="w-4 h-4 animate-spin" />
+                                      ) : (
+                                        <Trash2 className="w-4 h-4" />
+                                      )}
+                                    </button>
+                                    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full right-0 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
+                                      Hapus Nilai
+                                      <span className="absolute top-full right-3 border-4 border-transparent border-t-slate-800" />
+                                    </span>
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {finalFilteredSubmissions.length === 0 && (
+                          <tr>
+                            <td colSpan="6" className="text-center py-8 text-slate-400">
+                              Tidak ada data nilai ujian pada kelas <b>{gradeClassFilter}</b> dengan filter status ini.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* KONTEN SUB-TAB 2: ANALISIS BUTIR SOAL */}
+          {subTab === 'analysis' && (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              {!activeAnalysisExam ? (
+                <div className="p-10 text-center space-y-2">
+                  <BarChart3 className="w-10 h-10 text-indigo-300 mx-auto" />
+                  <p className="font-bold text-slate-700 text-sm">Pilih Mata Pelajaran Terlebih Dahulu</p>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Silakan pilih <b>Filter Mata Pelajaran</b> di atas untuk melihat analisis tingkat kesulitan setiap nomor soal pada kelas <b>{gradeClassFilter}</b>.
+                  </p>
+                </div>
+              ) : loadingExamDetail ? (
+                <div className="p-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                  <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" />
+                  <span>Memuat analisis butir soal...</span>
+                </div>
+              ) : itemAnalysisRows.length === 0 ? (
+                <div className="p-10 text-center text-xs text-slate-400">
+                  Belum ada peserta yang mengumpulkan jawaban pada kelas dan mata pelajaran ini.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <div className="px-4 py-2.5 bg-indigo-50/70 border-b border-indigo-100 text-xs font-bold text-indigo-950">
+                    Paket Ujian: {activeAnalysisExam.title} ({activeAnalysisExam.subject} • Kelas {gradeClassFilter})
+                  </div>
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-600 uppercase border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-3 w-14 text-center">No</th>
+                        <th className="px-4 py-3 w-28">Tipe</th>
+                        <th className="px-4 py-3">Cuplikan Pertanyaan</th>
+                        <th className="px-4 py-3 text-center">Benar</th>
+                        <th className="px-4 py-3 text-center">Salah</th>
+                        <th className="px-4 py-3 w-44">Ketercapaian</th>
+                        <th className="px-4 py-3">Kategori Soal</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {itemAnalysisRows.map((row) => (
+                        <tr key={row.id} className="hover:bg-slate-50">
+                          <td className="px-4 py-3 text-center font-extrabold text-slate-700">{row.number}</td>
+                          <td className="px-4 py-3">
+                            <span className="px-2 py-0.5 bg-slate-100 text-slate-700 font-bold rounded text-[10px]">
+                              {row.type}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-slate-700 max-w-md">
+                            <div className="line-clamp-2">
+                              <MathText text={row.question} />
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-center font-bold text-emerald-700">
+                            {row.fullCorrectCount}
+                            {row.partialCount > 0 && (
+                              <span className="text-[10px] text-amber-600 block">(+{row.partialCount} parsial)</span>
                             )}
                           </td>
-                          <td className="px-4 py-3.5">
-                            <span className="text-[11px] font-bold text-indigo-600 uppercase block">{ex?.subject}</span>
-                            <span className="text-slate-700 text-xs font-medium">{ex?.title}</span>
-                          </td>
-                          <td className="px-4 py-3.5 text-xs">
-                            Obj: <b>{sub.pg_score}</b> | Esai: <b>{sub.essay_score}</b>
-                          </td>
-                          <td className="px-4 py-3.5">
+                          <td className="px-4 py-3 text-center font-bold text-rose-600">{row.wrongCount}</td>
+                          <td className="px-4 py-3">
                             <div className="flex items-center gap-2">
-                              <span
-                                className={`font-extrabold text-base ${
-                                  isPassed ? 'text-emerald-700' : 'text-rose-600'
-                                }`}
-                              >
-                                {score}
-                              </span>
-                              <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                                  isPassed
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-rose-100 text-rose-700'
-                                }`}
-                              >
-                                {isPassed ? 'Tuntas' : 'Remedial'}
-                              </span>
+                              <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    row.pctCorrect >= 75
+                                      ? 'bg-emerald-500'
+                                      : row.pctCorrect <= 35
+                                      ? 'bg-rose-500'
+                                      : 'bg-amber-500'
+                                  }`}
+                                  style={{ width: `${row.pctCorrect}%` }}
+                                />
+                              </div>
+                              <span className="font-extrabold text-slate-800 w-9 text-right">{row.pctCorrect}%</span>
                             </div>
                           </td>
-                          <td className="px-4 py-3.5">
-                            {sub.status === 'terminated' ? (
-                              <span className="px-2 py-0.5 bg-rose-100 text-rose-700 rounded-full text-[11px] font-bold">
-                                Dihentikan ({sub.violations?.length || 3}x)
-                              </span>
-                            ) : sub.is_essay_graded ? (
-                              <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-bold">
-                                Final
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full text-[11px] font-bold">
-                                Sementara (Esai Belum)
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center justify-end gap-1.5">
-                              {/* 1. Tombol Koreksi Esai */}
-                              <div className="relative group">
-                                <button
-                                  type="button"
-                                  onClick={() => openEssayGradingModal(sub)}
-                                  className="p-2 bg-indigo-50 hover:bg-indigo-600 text-indigo-600 hover:text-white rounded-lg transition"
-                                >
-                                  <CheckSquare className="w-4 h-4" />
-                                </button>
-                                <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
-                                  Koreksi Esai
-                                  <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800" />
-                                </span>
-                              </div>
-
-                              {/* 2. Tombol Lihat Detail Jawaban */}
-                              <div className="relative group">
-                                <button
-                                  type="button"
-                                  disabled={loadingExamDetail}
-                                  onClick={() => handleOpenStudentDetail(sub)}
-                                  className="p-2 bg-sky-50 hover:bg-sky-600 text-sky-600 hover:text-white rounded-lg transition disabled:opacity-50"
-                                >
-                                  <Eye className="w-4 h-4" />
-                                </button>
-                                <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
-                                  Detail Jawaban & Ralat Kunci
-                                  <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800" />
-                                </span>
-                              </div>
-
-                              {/* 3. Tombol Hapus Data Nilai */}
-                              <div className="relative group">
-                                <button
-                                  type="button"
-                                  disabled={deletingSubId === sub.id}
-                                  onClick={() => handleDeleteSubmission(sub.id, stu?.name || 'Siswa')}
-                                  className="p-2 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white rounded-lg transition disabled:opacity-50"
-                                >
-                                  {deletingSubId === sub.id ? (
-                                    <RefreshCw className="w-4 h-4 animate-spin" />
-                                  ) : (
-                                    <Trash2 className="w-4 h-4" />
-                                  )}
-                                </button>
-                                <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full right-0 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
-                                  Hapus Nilai
-                                  <span className="absolute top-full right-3 border-4 border-transparent border-t-slate-800" />
-                                </span>
-                              </div>
-                            </div>
+                          <td className="px-4 py-3">
+                            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${row.difficultyColor}`}>
+                              {row.difficultyLabel}
+                            </span>
                           </td>
                         </tr>
-                      );
-                    })}
-                    {finalFilteredSubmissions.length === 0 && (
-                      <tr>
-                        <td colSpan="6" className="text-center py-8 text-slate-400">
-                          Tidak ada data nilai ujian pada filter yang dipilih.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </>
-      )}
-
-      {/* KONTEN SUB-TAB 2: ANALISIS BUTIR SOAL */}
-      {subTab === 'analysis' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          {!activeAnalysisExam ? (
-            <div className="p-10 text-center space-y-2">
-              <BarChart3 className="w-10 h-10 text-indigo-300 mx-auto" />
-              <p className="font-bold text-slate-700 text-sm">Pilih Kelas & Mata Pelajaran Terlebih Dahulu</p>
-              <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Silakan pilih <b>Filter Kelas</b> dan <b>Filter Mata Pelajaran</b> di atas untuk melihat analisis tingkat kesulitan setiap nomor soal.
-              </p>
-            </div>
-          ) : loadingExamDetail ? (
-            <div className="p-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-              <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" />
-              <span>Memuat analisis butir soal...</span>
-            </div>
-          ) : itemAnalysisRows.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-400">
-              Belum ada peserta yang mengumpulkan jawaban pada kelas dan mata pelajaran ini.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <div className="px-4 py-2.5 bg-indigo-50/70 border-b border-indigo-100 text-xs font-bold text-indigo-950">
-                Paket Ujian: {activeAnalysisExam.title} ({activeAnalysisExam.subject} • Kelas {activeAnalysisExam.target_class})
-              </div>
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 uppercase border-b border-slate-200">
-                  <tr>
-                    <th className="px-4 py-3 w-14 text-center">No</th>
-                    <th className="px-4 py-3 w-28">Tipe</th>
-                    <th className="px-4 py-3">Cuplikan Pertanyaan</th>
-                    <th className="px-4 py-3 text-center">Benar</th>
-                    <th className="px-4 py-3 text-center">Salah</th>
-                    <th className="px-4 py-3 w-44">Ketercapaian</th>
-                    <th className="px-4 py-3">Kategori Soal</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {itemAnalysisRows.map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 text-center font-extrabold text-slate-700">{row.number}</td>
-                      <td className="px-4 py-3">
-                        <span className="px-2 py-0.5 bg-slate-100 text-slate-700 font-bold rounded text-[10px]">
-                          {row.type}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-slate-700 max-w-md">
-                        <div className="line-clamp-2">
-                          <MathText text={row.question} />
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-center font-bold text-emerald-700">
-                        {row.fullCorrectCount}
-                        {row.partialCount > 0 && (
-                          <span className="text-[10px] text-amber-600 block">(+{row.partialCount} parsial)</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-center font-bold text-rose-600">{row.wrongCount}</td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${
-                                row.pctCorrect >= 75
-                                  ? 'bg-emerald-500'
-                                  : row.pctCorrect <= 35
-                                  ? 'bg-rose-500'
-                                  : 'bg-amber-500'
-                              }`}
-                              style={{ width: `${row.pctCorrect}%` }}
-                            />
-                          </div>
-                          <span className="font-extrabold text-slate-800 w-9 text-right">{row.pctCorrect}%</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${row.difficultyColor}`}>
-                          {row.difficultyLabel}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
       )}
 
       {/* MODAL DETAIL JAWABAN PER ORANGAN & RALAT KUNCI MASSAL */}
       {detailModalData && (
         <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white w-full max-w-4xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-            {/* Header Modal */}
             <div className="p-4 sm:p-5 bg-slate-900 text-white flex flex-wrap justify-between items-center gap-3">
               <div>
                 <div className="flex items-center gap-2">
@@ -989,7 +1061,6 @@ export default function GradesAndCorrectionPanel({
               </div>
             </div>
 
-            {/* Toolbar Ringkasan & Toggle Hanya yang Salah */}
             {(() => {
               const allQuestions = normalizeQuestionsScale100(detailModalData.exam?.questions || []);
               const evaluatedList = allQuestions.map((q, idx) => ({
@@ -1054,7 +1125,6 @@ export default function GradesAndCorrectionPanel({
                     </div>
                   </div>
 
-                  {/* Daftar Butir Soal */}
                   <div className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
                     {displayedList.map(({ q, idx, evalInfo }) => {
                       const isCorrect = evalInfo.status === 'CORRECT';
@@ -1080,7 +1150,6 @@ export default function GradesAndCorrectionPanel({
 
                       return (
                         <div key={q.id} className={`p-4 rounded-2xl border-2 space-y-3 ${cardBorder}`}>
-                          {/* Header Nomor, Status Soal & Tombol Ralat Kunci di Pojok Kanan Atas */}
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="w-7 h-7 rounded-lg bg-slate-800 text-white text-xs font-bold flex items-center justify-center">
@@ -1116,7 +1185,6 @@ export default function GradesAndCorrectionPanel({
                               )}
                             </div>
 
-                            {/* TOMBOL RALAT KUNCI JAWABAN DI POJOK KANAN ATAS KARTU SOAL */}
                             {canQuickEditKey && (
                               <button
                                 type="button"
@@ -1148,7 +1216,6 @@ export default function GradesAndCorrectionPanel({
                             )}
                           </div>
 
-                          {/* PANEL PILIH KUNCI BARU (BISA >1 UNTUK PG) & HITUNG ULANG MASSAL */}
                           {isEditingThisKey && (
                             <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl flex flex-wrap items-center justify-between gap-2.5">
                               <div className="flex flex-wrap items-center gap-2">
@@ -1222,7 +1289,6 @@ export default function GradesAndCorrectionPanel({
                             </div>
                           )}
 
-                          {/* Teks Pertanyaan */}
                           <div className="text-sm text-slate-800 font-medium leading-relaxed">
                             <MathText text={q.question} />
                           </div>
@@ -1235,7 +1301,6 @@ export default function GradesAndCorrectionPanel({
                             />
                           )}
 
-                          {/* TAMPILAN JAWABAN PG (MENDUKUNG 1 MAUPUN >1 KUNCI & JAWABAN SISWA) */}
                           {q.type === 'PG' && (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                               {['A', 'B', 'C', 'D'].map((opt) => {
@@ -1283,7 +1348,6 @@ export default function GradesAndCorrectionPanel({
                             </div>
                           )}
 
-                          {/* TAMPILAN JAWABAN BENAR/SALAH TUNGGAL */}
                           {q.type === 'BS' && !Array.isArray(q.statements) && (
                             <div className="flex flex-wrap gap-3 text-xs bg-white p-3 rounded-xl border border-slate-200">
                               <div>
@@ -1299,7 +1363,6 @@ export default function GradesAndCorrectionPanel({
                             </div>
                           )}
 
-                          {/* TAMPILAN JAWABAN BENAR/SALAH TABEL */}
                           {q.type === 'BS' && Array.isArray(q.statements) && (
                             <div className="overflow-x-auto bg-white rounded-xl border border-slate-200">
                               <table className="w-full text-left text-xs">
@@ -1337,7 +1400,6 @@ export default function GradesAndCorrectionPanel({
                             </div>
                           )}
 
-                          {/* TAMPILAN JAWABAN MENJODOHKAN */}
                           {q.type === 'MENJODOHKAN' && (
                             <div className="overflow-x-auto bg-white rounded-xl border border-slate-200">
                               <table className="w-full text-left text-xs">
@@ -1375,7 +1437,6 @@ export default function GradesAndCorrectionPanel({
                             </div>
                           )}
 
-                          {/* TAMPILAN JAWABAN ESAI */}
                           {q.type === 'ESAI' && (
                             <div className="bg-white p-3 rounded-xl border border-slate-200 text-xs space-y-1">
                               <span className="font-bold text-slate-500 block">Jawaban Esai Siswa:</span>
@@ -1396,7 +1457,6 @@ export default function GradesAndCorrectionPanel({
                       </div>
                     )}
 
-                    {/* KOTAK CATATAN / FEEDBACK GURU */}
                     <div className="bg-indigo-50/70 border border-indigo-200 p-4 rounded-2xl space-y-2">
                       <label className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
                         <MessageSquare className="w-4 h-4 text-indigo-600" />
