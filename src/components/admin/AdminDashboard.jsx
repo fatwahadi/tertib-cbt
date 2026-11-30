@@ -14,6 +14,10 @@ import BeritaAcaraAttendancePanel from '../shared/BeritaAcaraAttendancePanel';
 import CloneExamModal from '../shared/CloneExamModal';
 import ExamCardModal from './ExamCardModal';
 import GradeAnalyticsPanel from '../shared/GradeAnalyticsPanel';
+import {
+  normalizeQuestionsScale100,
+  calculateExamScores,
+} from '../../utils/examHelpers';
 
 const MASTER_SCHEDULE_STORAGE_KEY = 'cbt_admin_schedule_master_v1';
 
@@ -189,6 +193,105 @@ export default function AdminDashboard({
   const [gradeClassFilter, setGradeClassFilter] = useState('');
   const [gradeSubjectFilter, setGradeSubjectFilter] = useState('ALL');
   const [gradeKkmThreshold, setGradeKkmThreshold] = useState(75);
+  const [recalculatingGrades, setRecalculatingGrades] = useState(false);
+
+  const handleRecalculateClassGrades = async () => {
+    if (!isGradeClassSelected || recalculatingGrades) return;
+    if (filteredGradeSubmissions.length === 0) {
+      showToast('Tidak ada data nilai pada kelas/mapel ini untuk dihitung ulang.', 'error');
+      return;
+    }
+
+    const ok = window.confirm(
+      `Hitung ulang ${filteredGradeSubmissions.length} data nilai siswa di Kelas ${gradeClassFilter}` +
+        `${gradeSubjectFilter !== 'ALL' ? ` (Mapel: ${gradeSubjectFilter})` : ''} agar mengikuti skema baru (Objektif 100 + Esai 100, bobot akhir 60% Objektif + 40% Esai)?\n\n` +
+        `Catatan: Skor esai yang sudah dikoreksi guru tetap dipertahankan.`
+    );
+    if (!ok) return;
+
+    setRecalculatingGrades(true);
+    try {
+      // 1. Kumpulkan semua exam_id unik dari nilai yang tampil & ambil data soal lengkapnya
+      const uniqueExamIds = [...new Set(filteredGradeSubmissions.map((s) => String(s.exam_id)))];
+      const examQuestionsMap = {};
+
+      for (const exId of uniqueExamIds) {
+        const localEx = exams.find((e) => String(e.id) === exId);
+        if (localEx && Array.isArray(localEx.questions)) {
+          examQuestionsMap[exId] = normalizeQuestionsScale100(localEx.questions);
+        } else {
+          const { data } = await supabase
+            .from('exams')
+            .select('id, questions')
+            .eq('id', exId)
+            .single();
+          if (data && Array.isArray(data.questions)) {
+            examQuestionsMap[exId] = normalizeQuestionsScale100(data.questions);
+          }
+        }
+      }
+
+      // 2. Hitung ulang tiap submission menggunakan calculateExamScores
+      let updatedCount = 0;
+      const updatePromises = [];
+
+      filteredGradeSubmissions.forEach((sub) => {
+        const questions = examQuestionsMap[String(sub.exam_id)];
+        if (!questions) return;
+
+        const hasEssayQuestions = questions.some((q) => q.type === 'ESAI');
+        const hasGradedDetail =
+          sub.essay_detail && Object.keys(sub.essay_detail).length > 0;
+        const effectiveEssayGraded = !hasEssayQuestions
+          ? true
+          : Boolean(sub.is_essay_graded) || Boolean(hasGradedDetail);
+
+        const resScore = calculateExamScores(
+          questions,
+          sub.answers || {},
+          sub.essay_detail || {},
+          effectiveEssayGraded
+        );
+
+        const isChanged =
+          Number(sub.pg_score) !== Number(resScore.pgScore) ||
+          Number(sub.essay_score) !== Number(resScore.essayScore) ||
+          Number(sub.total_score) !== Number(resScore.totalScore) ||
+          Boolean(sub.is_essay_graded) !== effectiveEssayGraded;
+
+        if (isChanged) {
+          updatedCount += 1;
+          updatePromises.push(
+            supabase
+              .from('submissions')
+              .update({
+                pg_score: resScore.pgScore,
+                essay_score: resScore.essayScore,
+                total_score: resScore.totalScore,
+                is_essay_graded: effectiveEssayGraded,
+              })
+              .eq('id', sub.id)
+          );
+        }
+      });
+
+      if (updatePromises.length > 0) {
+        await Promise.all(updatePromises);
+      }
+
+      showToast(
+        updatedCount > 0
+          ? `Berhasil menyelaraskan ${updatedCount} dari ${filteredGradeSubmissions.length} nilai siswa ke skema 60:40!`
+          : `Seluruh ${filteredGradeSubmissions.length} nilai siswa sudah sesuai dengan skema 60:40.`
+      );
+
+      if (refreshData) await refreshData();
+    } catch (err) {
+      showToast(`Gagal menghitung ulang nilai: ${err.message}`, 'error');
+    } finally {
+      setRecalculatingGrades(false);
+    }
+  };
 
   const logoUrl = `${window.location.origin}/logo.png`;
 
@@ -2754,8 +2857,21 @@ export default function AdminDashboard({
                   Pilih kelas terlebih dahulu untuk menampilkan grafik sebaran nilai, daftar nilai, dan ekspor PDF / Excel.
                 </p>
               </div>
+             
               {isGradeClassSelected && (
                 <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={recalculatingGrades || filteredGradeSubmissions.length === 0}
+                    onClick={handleRecalculateClassGrades}
+                    className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 disabled:bg-slate-300 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm transition"
+                    title="Hitung ulang nilai lama agar mengikuti skema skala 100 & bobot 60% Objektif + 40% Esai"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${recalculatingGrades ? 'animate-spin' : ''}`} />
+                    <span>
+                      {recalculatingGrades ? 'Menghitung Ulang...' : 'Hitung Ulang (60:40)'}
+                    </span>
+                  </button>
                   <button
                     type="button"
                     onClick={handlePrintRecapPDF}
