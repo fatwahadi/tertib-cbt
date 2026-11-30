@@ -13,6 +13,7 @@ import LiveMonitoringPanel from '../shared/LiveMonitoringPanel';
 import BeritaAcaraAttendancePanel from '../shared/BeritaAcaraAttendancePanel';
 import CloneExamModal from '../shared/CloneExamModal';
 import ExamCardModal from './ExamCardModal';
+import GradeAnalyticsPanel from '../shared/GradeAnalyticsPanel';
 
 const MASTER_SCHEDULE_STORAGE_KEY = 'cbt_admin_schedule_master_v1';
 
@@ -193,6 +194,7 @@ export default function AdminDashboard({
   // State Lihat Nilai Seluruh Mapel (WAJIB pilih kelas terlebih dahulu: '')
   const [gradeClassFilter, setGradeClassFilter] = useState('');
   const [gradeSubjectFilter, setGradeSubjectFilter] = useState('ALL');
+  const [gradeKkmThreshold, setGradeKkmThreshold] = useState(75);
 
   const logoUrl = `${window.location.origin}/logo.png`;
 
@@ -2975,15 +2977,15 @@ export default function AdminDashboard({
         </div>
       )}
 
-      {/* TAB 5: LIHAT NILAI SELURUH MAPEL & PRINT PDF (WAJIB PILIH KELAS TERLEBIH DAHULU) */}
+     {/* TAB 5: LIHAT NILAI SELURUH MAPEL, GRAFIK ANALISIS & PRINT PDF */}
       {tab === 'grades' && (
         <div className="space-y-4">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-bold text-slate-800 text-sm">Lihat Nilai Seluruh Mata Pelajaran</h2>
+                <h2 className="font-bold text-slate-800 text-sm">Lihat Nilai & Grafik Analisis Ujian</h2>
                 <p className="text-xs text-slate-500">
-                  Pilih kelas terlebih dahulu untuk menampilkan daftar nilai dan mengekspor ke PDF / Excel.
+                  Pilih kelas terlebih dahulu untuk menampilkan grafik sebaran nilai, daftar nilai, dan ekspor PDF / Excel.
                 </p>
               </div>
               {isGradeClassSelected && (
@@ -3008,7 +3010,7 @@ export default function AdminDashboard({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">
                   1. Pilih Kelas Tujuan (Wajib)
@@ -3062,6 +3064,25 @@ export default function AdminDashboard({
                   )}
                 </select>
               </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  3. Standar KKM Ketuntasan
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  disabled={!isGradeClassSelected}
+                  value={gradeKkmThreshold}
+                  onChange={(e) => setGradeKkmThreshold(Number(e.target.value) || 0)}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold ${
+                    !isGradeClassSelected
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'border-slate-300 text-indigo-700 bg-white'
+                  }`}
+                />
+              </div>
             </div>
           </div>
 
@@ -3074,67 +3095,80 @@ export default function AdminDashboard({
                 Silakan Pilih Kelas Terlebih Dahulu
               </h3>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Klik dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> pada bagian filter di atas untuk menampilkan rekap nilai siswa kelas tersebut.
+                Klik dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> pada bagian filter di atas untuk menampilkan grafik analisis & rekap nilai siswa kelas tersebut.
               </p>
             </div>
           ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
-                    <tr>
-                      <th className="px-4 py-3">Siswa & No. Peserta</th>
-                      <th className="px-4 py-3">Kelas</th>
-                      <th className="px-4 py-3">Mata Pelajaran & Ujian</th>
-                      <th className="px-4 py-3">Skor Auto / Esai</th>
-                      <th className="px-4 py-3">Nilai Akhir</th>
-                      <th className="px-4 py-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredGradeSubmissions.map((sub) => {
-                      const stu = users.find((u) => String(u.id) === String(sub.student_id));
-                      const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
-                      return (
-                        <tr key={sub.id} className="hover:bg-slate-50">
-                          <td className="px-4 py-3.5">
-                            <p className="font-bold text-slate-800">{stu?.name || '-'}</p>
-                            <p className="text-[11px] text-slate-500">No. Peserta: {stu?.exam_number || stu?.username || '-'}</p>
-                          </td>
-                          <td className="px-4 py-3.5 text-xs font-bold text-slate-700">{stu?.class_name || '-'}</td>
-                          <td className="px-4 py-3.5">
-                            <span className="text-[11px] font-bold text-indigo-600 uppercase block">{ex?.subject}</span>
-                            <span className="text-slate-700 text-xs">{ex?.title}</span>
-                          </td>
-                          <td className="px-4 py-3.5 text-xs">
-                            Auto: <b>{sub.pg_score}</b> | Esai: <b>{sub.essay_score}</b>
-                          </td>
-                          <td className="px-4 py-3.5 font-extrabold text-indigo-700 text-base">{sub.total_score}</td>
-                          <td className="px-4 py-3.5">
-                            {sub.is_essay_graded ? (
-                              <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-bold">
-                                Final
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full text-[11px] font-bold">
-                                Sementara
-                              </span>
-                            )}
+            <>
+              {/* KOMPONEN GRAFIK SEBARAN NILAI & PERBANDINGAN ANTAR KELAS */}
+              <GradeAnalyticsPanel
+                filteredSubmissions={filteredGradeSubmissions}
+                allSubmissions={submissions}
+                users={users}
+                exams={exams}
+                selectedClass={gradeClassFilter}
+                selectedSubject={gradeSubjectFilter}
+                kkm={gradeKkmThreshold}
+              />
+
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
+                      <tr>
+                        <th className="px-4 py-3">Siswa & No. Peserta</th>
+                        <th className="px-4 py-3">Kelas</th>
+                        <th className="px-4 py-3">Mata Pelajaran & Ujian</th>
+                        <th className="px-4 py-3">Skor Auto / Esai</th>
+                        <th className="px-4 py-3">Nilai Akhir</th>
+                        <th className="px-4 py-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredGradeSubmissions.map((sub) => {
+                        const stu = users.find((u) => String(u.id) === String(sub.student_id));
+                        const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
+                        return (
+                          <tr key={sub.id} className="hover:bg-slate-50">
+                            <td className="px-4 py-3.5">
+                              <p className="font-bold text-slate-800">{stu?.name || '-'}</p>
+                              <p className="text-[11px] text-slate-500">No. Peserta: {stu?.exam_number || stu?.username || '-'}</p>
+                            </td>
+                            <td className="px-4 py-3.5 text-xs font-bold text-slate-700">{stu?.class_name || '-'}</td>
+                            <td className="px-4 py-3.5">
+                              <span className="text-[11px] font-bold text-indigo-600 uppercase block">{ex?.subject}</span>
+                              <span className="text-slate-700 text-xs">{ex?.title}</span>
+                            </td>
+                            <td className="px-4 py-3.5 text-xs">
+                              Auto: <b>{sub.pg_score}</b> | Esai: <b>{sub.essay_score}</b>
+                            </td>
+                            <td className="px-4 py-3.5 font-extrabold text-indigo-700 text-base">{sub.total_score}</td>
+                            <td className="px-4 py-3.5">
+                              {sub.is_essay_graded ? (
+                                <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-bold">
+                                  Final
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full text-[11px] font-bold">
+                                  Sementara
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredGradeSubmissions.length === 0 && (
+                        <tr>
+                          <td colSpan="6" className="text-center py-8 text-slate-400">
+                            Tidak ada data nilai ujian pada kelas <b>{gradeClassFilter}</b> dengan filter yang dipilih.
                           </td>
                         </tr>
-                      );
-                    })}
-                    {filteredGradeSubmissions.length === 0 && (
-                      <tr>
-                        <td colSpan="6" className="text-center py-8 text-slate-400">
-                          Tidak ada data nilai ujian pada kelas <b>{gradeClassFilter}</b> dengan filter yang dipilih.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
+            </>
           )}
         </div>
       )}
