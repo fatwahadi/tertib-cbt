@@ -70,6 +70,39 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
     [exam.questions]
   );
 
+ // Helper Anti-Gagal untuk menulis ke exam_sessions (Upsert + Fallback Select/Update/Insert)
+  const writeExamSessionSafe = useCallback(async (sessionPayload) => {
+    // Percobaan 1: Upsert standar
+    const { error: upsertErr } = await supabase
+      .from('exam_sessions')
+      .upsert([sessionPayload], { onConflict: 'exam_id,student_id' });
+
+    if (!upsertErr) return { error: null };
+
+    // Percobaan 2 (Fallback jika constraint unik belum aktif): Cek baris lalu Update atau Insert
+    const { data: existingRow, error: selErr } = await supabase
+      .from('exam_sessions')
+      .select('id')
+      .eq('exam_id', sessionPayload.exam_id)
+      .eq('student_id', sessionPayload.student_id)
+      .maybeSingle();
+
+    if (selErr) return { error: selErr };
+
+    if (existingRow?.id) {
+      const { error: updErr } = await supabase
+        .from('exam_sessions')
+        .update(sessionPayload)
+        .eq('id', existingRow.id);
+      return { error: updErr };
+    } else {
+      const { error: insErr } = await supabase
+        .from('exam_sessions')
+        .insert([sessionPayload]);
+      return { error: insErr };
+    }
+  }, []);
+
   const syncAutoSave = useCallback(
     async (latestAnswers = answersRef.current, latestSeconds = timeLeftRef.current) => {
       if (isFinishedRef.current) return;
@@ -81,36 +114,31 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
           JSON.stringify({ answers: latestAnswers, remaining_seconds: latestSeconds })
         );
 
-        const { error } = await supabase
-          .from('exam_sessions')
-          .upsert(
-            [
-              {
-                exam_id: exam.id,
-                student_id: student.id,
-                student_name: student.name,
-                class_name: student.class_name,
-                answers: latestAnswers,
-                answered_count: answeredCount,
-                total_questions: (exam.questions || []).length,
-                remaining_seconds: latestSeconds,
-                status: 'working',
-                last_active: new Date().toISOString(),
-              },
-            ],
-            { onConflict: 'exam_id,student_id' }
-          );
+        const { error } = await writeExamSessionSafe({
+          exam_id: exam.id,
+          student_id: student.id,
+          student_name: student.name,
+          class_name: student.class_name,
+          answers: latestAnswers,
+          answered_count: answeredCount,
+          total_questions: (exam.questions || []).length,
+          remaining_seconds: latestSeconds,
+          status: 'working',
+          last_active: new Date().toISOString(),
+        });
 
         if (error) {
-          setSaveStatus('error');
+          console.error('Gagal sync exam_sessions:', error);
+          setSaveStatus(navigator.onLine ? 'sync_warning' : 'error');
         } else {
           setSaveStatus('saved');
         }
       } catch (err) {
-        setSaveStatus('error');
+        console.error('Exception sync exam_sessions:', err);
+        setSaveStatus(navigator.onLine ? 'sync_warning' : 'error');
       }
     },
-    [countAnswered, exam.id, student.id]
+    [countAnswered, exam.id, exam.questions, student.id, student.name, student.class_name, writeExamSessionSafe]
   );
 
   useEffect(() => {
@@ -133,7 +161,12 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
           extraMinutesRef.current = Number(existing.extra_minutes);
         }
 
-        if (existing && existing.answers && Object.keys(existing.answers).length > 0 && Object.keys(answersRef.current).length === 0) {
+        if (
+          existing &&
+          existing.answers &&
+          Object.keys(existing.answers).length > 0 &&
+          Object.keys(answersRef.current).length === 0
+        ) {
           setAnswers(existing.answers);
           answersRef.current = existing.answers;
         }
@@ -141,27 +174,29 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
         setTimeLeft(initialSeconds);
         timeLeftRef.current = initialSeconds;
 
-        await supabase.from('exam_sessions').upsert(
-          [
-            {
-              exam_id: exam.id,
-              student_id: student.id,
-              student_name: student.name,
-              class_name: student.class_name,
-              answers: existing?.answers || answersRef.current || {},
-              answered_count: countAnswered(existing?.answers || answersRef.current || {}),
-              total_questions: (exam.questions || []).length,
-              remaining_seconds: initialSeconds,
-              extra_minutes: Number(existing?.extra_minutes) || 0,
-              status: 'working',
-              started_at: new Date().toISOString(),
-              last_active: new Date().toISOString(),
-            },
-          ],
-          { onConflict: 'exam_id,student_id' }
-        );
+        const { error } = await writeExamSessionSafe({
+          exam_id: exam.id,
+          student_id: student.id,
+          student_name: student.name,
+          class_name: student.class_name,
+          answers: existing?.answers || answersRef.current || {},
+          answered_count: countAnswered(existing?.answers || answersRef.current || {}),
+          total_questions: (exam.questions || []).length,
+          remaining_seconds: initialSeconds,
+          extra_minutes: Number(existing?.extra_minutes) || 0,
+          status: 'working',
+          started_at: new Date().toISOString(),
+          last_active: new Date().toISOString(),
+        });
+
+        if (error) {
+          console.error('Gagal initLiveSession:', error);
+          if (isMounted) setSaveStatus(navigator.onLine ? 'sync_warning' : 'error');
+        } else if (isMounted) {
+          setSaveStatus('saved');
+        }
       } catch (err) {
-        console.error('Gagal inisialisasi sesi live:', err);
+        console.error('Exception inisialisasi sesi live:', err);
       } finally {
         if (isMounted) setSessionReady(true);
       }
@@ -171,11 +206,20 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
     return () => {
       isMounted = false;
     };
-  }, [exam.id, exam.duration_minutes, exam.questions, student.id, student.name, student.class_name, countAnswered]);
+  }, [
+    exam.id,
+    exam.duration_minutes,
+    exam.questions,
+    student.id,
+    student.name,
+    student.class_name,
+    countAnswered,
+    writeExamSessionSafe,
+  ]);
 
   useEffect(() => {
     if (!sessionReady) return;
-    const jitterMs = 25000 + Math.floor(Math.random() * 5000);
+    const jitterMs = 20000 + Math.floor(Math.random() * 5000);
 
     const heartbeat = setInterval(async () => {
       if (isFinishedRef.current) return;
@@ -198,27 +242,41 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
           showToast(`Pengawas menambahkan waktu ujian +${addedMins} menit!`);
         }
 
-        await supabase
-          .from('exam_sessions')
-          .upsert(
-            [
-              {
-                exam_id: exam.id,
-                student_id: student.id,
-                student_name: student.name,
-                class_name: student.class_name,
-                remaining_seconds: currentSecs,
-                status: 'working',
-                last_active: new Date().toISOString(),
-              },
-            ],
-            { onConflict: 'exam_id,student_id' }
-          );
-      } catch (e) {}
+        const { error } = await writeExamSessionSafe({
+          exam_id: exam.id,
+          student_id: student.id,
+          student_name: student.name,
+          class_name: student.class_name,
+          answers: answersRef.current,
+          answered_count: countAnswered(answersRef.current),
+          total_questions: (exam.questions || []).length,
+          remaining_seconds: currentSecs,
+          status: 'working',
+          last_active: new Date().toISOString(),
+        });
+
+        if (!error) {
+          setSaveStatus('saved');
+        } else {
+          setSaveStatus(navigator.onLine ? 'sync_warning' : 'error');
+        }
+      } catch (e) {
+        setSaveStatus(navigator.onLine ? 'sync_warning' : 'error');
+      }
     }, jitterMs);
 
     return () => clearInterval(heartbeat);
-  }, [sessionReady, exam.id, student.id, showToast]);
+  }, [
+    sessionReady,
+    exam.id,
+    exam.questions,
+    student.id,
+    student.name,
+    student.class_name,
+    countAnswered,
+    showToast,
+    writeExamSessionSafe,
+  ]);
 
   const saveDebounceRef = useRef(null);
   const hasUnsyncedChangesRef = useRef(false);
@@ -612,19 +670,23 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
                   Pelanggaran: <b className="text-rose-400">{violations.length}/3</b>
                 </span>
                 <span>•</span>
-                {saveStatus === 'saving' ? (
-                  <span className="text-amber-300 inline-flex items-center gap-1">
-                    <RefreshCw className="w-3 h-3 animate-spin" /> Menyimpan...
-                  </span>
-                ) : saveStatus === 'error' ? (
-                  <span className="text-rose-400 inline-flex items-center gap-1">
-                    <WifiOff className="w-3 h-3" /> Offline (Menunggu sinyal)
-                  </span>
-                ) : (
-                  <span className="text-emerald-400 inline-flex items-center gap-1">
-                    <Cloud className="w-3 h-3" /> Tersimpan Otomatis
-                  </span>
-                )}
+               {saveStatus === 'saving' ? (
+  <span className="text-amber-300 inline-flex items-center gap-1">
+    <RefreshCw className="w-3 h-3 animate-spin" /> Menyimpan...
+  </span>
+) : saveStatus === 'error' ? (
+  <span className="text-rose-400 inline-flex items-center gap-1">
+    <WifiOff className="w-3 h-3" /> Offline (Menunggu sinyal)
+  </span>
+) : saveStatus === 'sync_warning' ? (
+  <span className="text-amber-400 inline-flex items-center gap-1">
+    <RefreshCw className="w-3 h-3" /> Tersimpan Lokal (Sinkronisasi Ulang...)
+  </span>
+) : (
+  <span className="text-emerald-400 inline-flex items-center gap-1">
+    <Cloud className="w-3 h-3" /> Tersimpan Otomatis
+  </span>
+)}
               </div>
             </div>
           </div>
