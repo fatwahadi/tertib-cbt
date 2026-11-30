@@ -9,21 +9,23 @@ export default function LiveMonitoringExamSelector({
   selectedExamId,
   onSelectExam,
 }) {
-  const isAdmin = currentUser?.role === 'admin';
+  const isAdmin = String(currentUser?.role || '').trim().toLowerCase() === 'admin';
 
   const [scopeFilter, setScopeFilter] = useState('all'); // 'all' | 'mine'
-  const [onlyToday, setOnlyToday] = useState(!isAdmin);
+  const [onlyToday, setOnlyToday] = useState(false);
   const [classFilter, setClassFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
   const dropdownRef = useRef(null);
 
+  // Kunci jadwal hari ini hanya jika currentUser sudah jelas bukan admin
   useEffect(() => {
-    if (!isAdmin && !onlyToday) {
+    if (!currentUser) return;
+    if (!isAdmin) {
       setOnlyToday(true);
     }
-  }, [isAdmin, onlyToday]);
+  }, [currentUser, isAdmin]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -97,9 +99,10 @@ export default function LiveMonitoringExamSelector({
     return ids;
   }, [schedules, exams, todayStr]);
 
+  const enforceToday = currentUser ? (!isAdmin || onlyToday) : false;
+
   const availableClasses = useMemo(() => {
     const set = new Set();
-    const enforceToday = !isAdmin || onlyToday;
     (exams || []).forEach((ex) => {
       if (enforceToday && !todayExamIds.has(String(ex.id))) return;
       const raw = String(ex.target_class || '').trim().toUpperCase();
@@ -110,11 +113,10 @@ export default function LiveMonitoringExamSelector({
       });
     });
     return Array.from(set).sort();
-  }, [exams, isAdmin, onlyToday, todayExamIds]);
+  }, [exams, enforceToday, todayExamIds]);
 
   const filteredExams = useMemo(() => {
     const kw = searchQuery.trim().toLowerCase();
-    const enforceToday = !isAdmin || onlyToday;
 
     return (exams || []).filter((ex) => {
       if (scopeFilter === 'mine' && currentUser?.id && String(ex.teacher_id) !== String(currentUser.id)) {
@@ -150,9 +152,9 @@ export default function LiveMonitoringExamSelector({
 
       return true;
     });
-  }, [exams, scopeFilter, currentUser, isAdmin, onlyToday, todayExamIds, classFilter, searchQuery, teacherNameMap]);
+  }, [exams, scopeFilter, currentUser, enforceToday, todayExamIds, classFilter, searchQuery, teacherNameMap]);
 
-  // Sinkronisasi aman anti-loop: hanya ganti pilihan jika ada item valid di filteredExams
+  // Sinkronisasi aman anti-loop
   useEffect(() => {
     if (!onSelectExam) return;
     if (filteredExams.length === 0) {
@@ -278,7 +280,7 @@ export default function LiveMonitoringExamSelector({
               ) : (
                 <span className="text-xs sm:text-sm text-slate-500 font-medium">
                   {filteredExams.length === 0
-                    ? `Belum ada paket ujian terjadwal hari ini untuk ${classFilter === 'ALL' ? 'filter ini' : `Kelas ${classFilter}`}`
+                    ? `Belum ada paket ujian ${enforceToday ? 'terjadwal hari ini ' : ''}untuk ${classFilter === 'ALL' ? 'filter ini' : `Kelas ${classFilter}`}`
                     : `Pilih Mata Pelajaran / Paket Ujian (${filteredExams.length} tersedia)...`}
                 </span>
               )}
