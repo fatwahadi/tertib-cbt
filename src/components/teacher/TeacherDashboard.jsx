@@ -2127,3 +2127,177 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
       {/* TAB 6: NILAI & KOREKSI ESAI */}
       {tab === 'grades' && (
         <GradesAndCorrectionPanel
+          myExams={myExams}
+          mySubmissions={mySubmissions}
+          users={users}
+          onOpenGradingModal={openEssayGradingModal}
+          showToast={showToast}
+        />
+      )}
+
+      {/* TAB 7: BERITA ACARA & ABSENSI */}
+      {tab === 'berita_acara' && (
+        <BeritaAcaraAttendancePanel
+          exams={exams}
+          users={users}
+          submissions={submissions}
+          schedules={schedules}
+          defaultProctorName={currentUser.name}
+          showToast={showToast}
+        />
+      )}
+
+      {/* MODAL KOREKSI ESAI */}
+      {gradingSubmission && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-base">Koreksi Jawaban Esai Siswa</h3>
+                <p className="text-xs text-slate-300">
+                  {gradingSubmission.exam?.title} ({gradingSubmission.exam?.subject})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGradingSubmission(null)}
+                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white"
+              >
+                <XCircle className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 flex-1">
+              {(gradingSubmission.exam?.questions || []).filter((q) => q.type === 'ESAI').length === 0 ? (
+                <div className="space-y-3 bg-amber-50 p-4 rounded-2xl border border-amber-200">
+                  <p className="text-xs text-amber-900 font-semibold">
+                    Paket ini tidak memiliki butir bertipe ESAI, namun Anda dapat memasukkan skor esai manual (0 – 100):
+                  </p>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    value={essayScoresInput._manual_essay ?? 0}
+                    onChange={(e) =>
+                      setEssayScoresInput({
+                        ...essayScoresInput,
+                        _manual_essay: Number(e.target.value),
+                      })
+                    }
+                    className="w-36 px-3 py-2 rounded-xl border border-amber-300 font-bold text-sm"
+                  />
+                </div>
+              ) : (
+                (gradingSubmission.exam?.questions || [])
+                  .filter((q) => q.type === 'ESAI')
+                  .map((q, idx) => {
+                    const maxPts = Number(q.points) || 0;
+                    const studentAns = gradingSubmission.sub?.answers?.[q.id] || '';
+                    return (
+                      <div key={q.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="text-sm font-bold text-slate-800">
+                            <span className="text-indigo-600 mr-1.5">Esai #{idx + 1}:</span>
+                            <MathText text={q.question} />
+                          </div>
+                          <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 text-xs font-extrabold shrink-0">
+                            Maks: {maxPts} Poin
+                          </span>
+                        </div>
+
+                        <div className="bg-white p-3.5 rounded-xl border border-slate-200 text-sm text-slate-800 whitespace-pre-wrap">
+                          <span className="text-[10px] font-extrabold uppercase text-slate-400 block mb-1">
+                            Jawaban Siswa:
+                          </span>
+                          {studentAns ? studentAns : <em className="text-slate-400">(Siswa tidak mengisi jawaban)</em>}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <label className="text-xs font-bold text-slate-700">
+                            Skor Diberikan (0 – {maxPts}):
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEssayScoresInput({ ...essayScoresInput, [q.id]: 0 })}
+                              className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold"
+                            >
+                              0
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEssayScoresInput({
+                                  ...essayScoresInput,
+                                  [q.id]: Number((maxPts / 2).toFixed(2)),
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold"
+                            >
+                              Setengah ({Number((maxPts / 2).toFixed(2))})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEssayScoresInput({ ...essayScoresInput, [q.id]: maxPts })}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold"
+                            >
+                              Penuh ({maxPts})
+                            </button>
+                            <input
+                              type="number"
+                              min="0"
+                              max={maxPts}
+                              step="0.5"
+                              value={essayScoresInput[q.id] ?? 0}
+                              onChange={(e) =>
+                                setEssayScoresInput({
+                                  ...essayScoresInput,
+                                  [q.id]: Number(e.target.value),
+                                })
+                              }
+                              className="w-24 px-3 py-1.5 rounded-xl border border-indigo-300 bg-white font-extrabold text-sm text-indigo-900 text-center"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setGradingSubmission(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={savingEssay}
+                onClick={handleSaveEssayGrades}
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                {savingEssay ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                <span>{savingEssay ? 'Menyimpan...' : 'Simpan Nilai Final'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DUPLIKAT PAKET SOAL */}
+      {cloningExam && (
+        <CloneExamModal
+          sourceExam={cloningExam}
+          onClose={() => setCloningExam(null)}
+          refreshData={refreshData}
+          showToast={showToast}
+        />
+      )}
+    </div>
+  );
+}
+
