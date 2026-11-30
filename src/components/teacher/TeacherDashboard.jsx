@@ -649,8 +649,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
   };
 
   const handleSaveEssayGrades = async () => {
-
-  const handleSaveEssayGrades = async () => {
     if (!gradingSubmission || savingEssay) return;
     const { sub, exam } = gradingSubmission;
 
@@ -2304,4 +2302,3 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     </div>
   );
 }
-
