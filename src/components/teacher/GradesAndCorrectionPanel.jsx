@@ -60,7 +60,7 @@ export default function GradesAndCorrectionPanel({
     if (fullExamsCache[examId]) return fullExamsCache[examId];
 
     const localExam = exams.find((e) => String(e.id) === String(examId));
-    if (localExam && Array.isArray(localExam.questions)) {
+    if (localExam && Array.isArray(localExam.questions) && localExam.questions.length > 0) {
       const normalized = {
         ...localExam,
         questions: normalizeQuestionsScale100(localExam.questions),
@@ -211,6 +211,25 @@ export default function GradesAndCorrectionPanel({
         return (stuA?.name || '').localeCompare(stuB?.name || '');
       });
   }, [isClassSelected, baseFilteredSubmissions, statusFilter, kkmValue, users]);
+
+  // Pastikan soal lengkap (questions) sudah dimuat sebelum membuka modal koreksi esai
+  const handleTriggerEssayGrading = async (sub) => {
+    const fullExam = await getFullExam(sub.exam_id);
+    if (!fullExam || !Array.isArray(fullExam.questions)) {
+      showToast('Gagal memuat daftar soal ujian untuk koreksi esai.', 'error');
+      return;
+    }
+    const essayQuestions = fullExam.questions.filter((q) => q.type === 'ESAI');
+    if (essayQuestions.length === 0) {
+      showToast('Paket ujian ini tidak memiliki soal Esai.', 'error');
+      return;
+    }
+    if (typeof openEssayGradingModal === 'function') {
+      openEssayGradingModal(sub, fullExam);
+    } else {
+      showToast('Fungsi modal koreksi esai belum terhubung di Dashboard.', 'error');
+    }
+  };
 
   // Buka Modal Detail Per Orangan
   const handleOpenStudentDetail = async (sub) => {
@@ -870,10 +889,15 @@ export default function GradesAndCorrectionPanel({
                                   <div className="relative group">
                                     <button
                                       type="button"
-                                      onClick={() => openEssayGradingModal(sub)}
-                                      className="p-2 bg-indigo-50 hover:bg-indigo-600 text-indigo-600 hover:text-white rounded-lg transition"
+                                      disabled={loadingExamDetail}
+                                      onClick={() => handleTriggerEssayGrading(sub)}
+                                      className="p-2 bg-indigo-50 hover:bg-indigo-600 text-indigo-600 hover:text-white rounded-lg transition disabled:opacity-50"
                                     >
-                                      <CheckSquare className="w-4 h-4" />
+                                      {loadingExamDetail ? (
+                                        <RefreshCw className="w-4 h-4 animate-spin" />
+                                      ) : (
+                                        <CheckSquare className="w-4 h-4" />
+                                      )}
                                     </button>
                                     <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
                                       Koreksi Esai
@@ -1103,7 +1127,7 @@ export default function GradesAndCorrectionPanel({
                           onClick={() => {
                             const targetSub = detailModalData.sub;
                             setDetailModalData(null);
-                            openEssayGradingModal(targetSub);
+                            handleTriggerEssayGrading(targetSub);
                           }}
                           className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1"
                         >
