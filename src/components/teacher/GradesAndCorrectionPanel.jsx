@@ -6,7 +6,7 @@ import {
   Users, Filter, MessageSquare, Save, HelpCircle, UserX, Edit3
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { calculateAutoQuestionScore } from '../../utils/examHelpers';
+import { calculateAutoQuestionScore, getPGCorrectAnswers } from '../../utils/examHelpers';
 import MathText from '../common/MathText';
 
 export default function GradesAndCorrectionPanel({
@@ -42,9 +42,9 @@ export default function GradesAndCorrectionPanel({
   const [teacherNoteInput, setTeacherNoteInput] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
-  // State Ralat Kunci Jawaban & Hitung Ulang Massal
+  // State Ralat Kunci Jawaban & Hitung Ulang Massal (mendukung 1 maupun >1 kunci PG)
   const [editingKeyQId, setEditingKeyQId] = useState(null);
-  const [draftAnswerKey, setDraftAnswerKey] = useState('');
+  const [draftAnswerKeys, setDraftAnswerKeys] = useState([]);
   const [recalculatingKey, setRecalculatingKey] = useState(false);
 
   // Helper mengambil objek exam beserta array questions secara on-demand
@@ -167,19 +167,39 @@ export default function GradesAndCorrectionPanel({
     const student = users.find((u) => u.id === sub.student_id);
     setOnlyWrongToggle(false);
     setEditingKeyQId(null);
-    setDraftAnswerKey('');
+    setDraftAnswerKeys([]);
     setTeacherNoteInput(sub.teacher_note || '');
     setDetailModalData({ sub, exam: fullExam, student });
   };
 
   // Simpan Ralat Kunci Jawaban & Hitung Ulang Nilai Massal Satu Paket Ujian
   const handleSaveCorrectedAnswerKey = async (questionId) => {
-    if (!detailModalData || recalculatingKey || !draftAnswerKey) return;
+    if (!detailModalData || recalculatingKey || draftAnswerKeys.length === 0) return;
     const targetExam = detailModalData.exam;
     const currentQuestions = targetExam.questions || [];
 
     const targetQuestion = currentQuestions.find((q) => q.id === questionId);
-    if (!targetQuestion || targetQuestion.correctAnswer === draftAnswerKey) {
+    if (!targetQuestion) {
+      setEditingKeyQId(null);
+      return;
+    }
+
+    const normalizedNewKey =
+      targetQuestion.type === 'PG'
+        ? draftAnswerKeys.length === 1
+          ? draftAnswerKeys[0]
+          : [...draftAnswerKeys].sort()
+        : draftAnswerKeys[0];
+
+    const oldKeys =
+      targetQuestion.type === 'PG'
+        ? getPGCorrectAnswers(targetQuestion)
+        : targetQuestion.correctAnswer
+        ? [targetQuestion.correctAnswer]
+        : [];
+    const newKeysArr = Array.isArray(normalizedNewKey) ? normalizedNewKey : [normalizedNewKey];
+
+    if (JSON.stringify(oldKeys) === JSON.stringify(newKeysArr)) {
       setEditingKeyQId(null);
       return;
     }
@@ -188,7 +208,7 @@ export default function GradesAndCorrectionPanel({
     try {
       // 1. Buat array questions baru dengan kunci jawaban yang telah diralat
       const updatedQuestions = currentQuestions.map((q) =>
-        q.id === questionId ? { ...q, correctAnswer: draftAnswerKey } : q
+        q.id === questionId ? { ...q, correctAnswer: normalizedNewKey } : q
       );
 
       // 2. Simpan perubahan kunci jawaban ke tabel exams
@@ -213,10 +233,20 @@ export default function GradesAndCorrectionPanel({
         return;
       }
 
-      // 4. Hitung ulang skor otomatis (non-esai) di memori browser
+      // 4. Hitung ulang skor otomatis (non-esai) di memori browser dengan normalisasi skala 100
+      const essayQuestions = updatedQuestions.filter((q) => q.type === 'ESAI');
       const autoQuestions = updatedQuestions.filter((q) => q.type !== 'ESAI');
-      const maxAutoPoints = autoQuestions.reduce((acc, q) => acc + (Number(q.points) || 0), 0);
-      const maxAllPoints = updatedQuestions.reduce((acc, q) => acc + (Number(q.points) || 0), 0);
+      const totalEssayPoints = essayQuestions.reduce((sum, q) => sum + (Number(q.points) || 0), 0);
+      const remainingForAuto = Math.max(0, 100 - totalEssayPoints);
+
+      const totalAutoCents = Math.round(remainingForAuto * 100);
+      const baseCents = autoQuestions.length > 0 ? Math.floor(totalAutoCents / autoQuestions.length) : 0;
+      const remainderCents = autoQuestions.length > 0 ? totalAutoCents % autoQuestions.length : 0;
+
+      const normalizedAutoQs = autoQuestions.map((q, idx) => {
+        const ptsCents = baseCents + (idx < remainderCents ? 1 : 0);
+        return { ...q, points: Number((ptsCents / 100).toFixed(2)) };
+      });
 
       let changedCount = 0;
       let updatedActiveSub = detailModalData.sub;
@@ -224,20 +254,13 @@ export default function GradesAndCorrectionPanel({
 
       (examSubs || []).forEach((s) => {
         let earnedAutoPoints = 0;
-        autoQuestions.forEach((q) => {
+        normalizedAutoQs.forEach((q) => {
           earnedAutoPoints += calculateAutoQuestionScore(q, s.answers?.[q.id]);
         });
 
-        // Hitung skala 0-100 yang konsisten dengan proporsi bobot auto vs total poin paket soal
-        const newPgScore =
-          maxAllPoints > 0
-            ? Math.round((earnedAutoPoints / maxAllPoints) * 100)
-            : maxAutoPoints > 0
-            ? Math.round((earnedAutoPoints / maxAutoPoints) * 100)
-            : 0;
-
+        const newPgScore = Number(Math.min(100, earnedAutoPoints).toFixed(2));
         const existingEssayScore = Number(s.essay_score) || 0;
-        const newTotalScore = Math.min(100, newPgScore + existingEssayScore);
+        const newTotalScore = Math.min(100, Math.round(newPgScore + existingEssayScore));
 
         if (s.id === detailModalData.sub.id) {
           updatedActiveSub = {
@@ -277,9 +300,9 @@ export default function GradesAndCorrectionPanel({
       );
 
       setEditingKeyQId(null);
-      setDraftAnswerKey('');
+      setDraftAnswerKeys([]);
       showToast(
-        `Kunci berhasil diralat ke "${draftAnswerKey}"! Nilai ${changedCount} dari ${(examSubs || []).length} siswa otomatis diperbarui.`
+        `Kunci berhasil diralat ke "${newKeysArr.join(', ')}"! Nilai ${changedCount} dari ${(examSubs || []).length} siswa otomatis diperbarui.`
       );
 
       if (refreshData) await refreshData();
@@ -1043,6 +1066,12 @@ export default function GradesAndCorrectionPanel({
                       const isEssay = q.type === 'ESAI';
                       const canQuickEditKey = q.type === 'PG' || (q.type === 'BS' && !Array.isArray(q.statements));
                       const isEditingThisKey = editingKeyQId === q.id;
+                      const pgKeysList = q.type === 'PG' ? getPGCorrectAnswers(q) : [];
+                      const studentChosenArr = Array.isArray(evalInfo.studentAnswer)
+                        ? evalInfo.studentAnswer
+                        : evalInfo.studentAnswer
+                        ? [evalInfo.studentAnswer]
+                        : [];
 
                       const cardBorder = isCorrect
                         ? 'border-emerald-300 bg-emerald-50/30'
@@ -1061,7 +1090,9 @@ export default function GradesAndCorrectionPanel({
                                 {idx + 1}
                               </span>
                               <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-bold text-slate-700">
-                                {q.type}
+                                {q.type === 'PG' && pgKeysList.length > 1
+                                  ? `PG (Multi-Kunci: ${pgKeysList.join(', ')})`
+                                  : q.type}
                               </span>
                               {isCorrect && (
                                 <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1">
@@ -1096,10 +1127,16 @@ export default function GradesAndCorrectionPanel({
                                 onClick={() => {
                                   if (isEditingThisKey) {
                                     setEditingKeyQId(null);
-                                    setDraftAnswerKey('');
+                                    setDraftAnswerKeys([]);
                                   } else {
                                     setEditingKeyQId(q.id);
-                                    setDraftAnswerKey(q.correctAnswer || '');
+                                    setDraftAnswerKeys(
+                                      q.type === 'PG'
+                                        ? getPGCorrectAnswers(q)
+                                        : q.correctAnswer
+                                        ? [q.correctAnswer]
+                                        : []
+                                    );
                                   }
                                 }}
                                 className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 border transition ${
@@ -1114,28 +1151,46 @@ export default function GradesAndCorrectionPanel({
                             )}
                           </div>
 
-                          {/* PANEL PILIH KUNCI BARU & HITUNG ULANG MASSAL */}
+                          {/* PANEL PILIH KUNCI BARU (BISA >1 UNTUK PG) & HITUNG ULANG MASSAL */}
                           {isEditingThisKey && (
                             <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl flex flex-wrap items-center justify-between gap-2.5">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-xs font-extrabold text-amber-950">
-                                  Pilih Kunci Baru (Saat ini: {q.correctAnswer || '-'}):
+                                  {q.type === 'PG'
+                                    ? `Pilih Kunci Baru (bisa >1, saat ini: ${pgKeysList.join(', ') || '-'}):`
+                                    : `Pilih Kunci Baru (Saat ini: ${q.correctAnswer || '-'}):`}
                                 </span>
                                 <div className="inline-flex items-center gap-1">
-                                  {(q.type === 'PG' ? ['A', 'B', 'C', 'D'] : ['Benar', 'Salah']).map((optKey) => (
-                                    <button
-                                      key={optKey}
-                                      type="button"
-                                      onClick={() => setDraftAnswerKey(optKey)}
-                                      className={`px-3 py-1 rounded-lg text-xs font-extrabold border transition ${
-                                        draftAnswerKey === optKey
-                                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                                      }`}
-                                    >
-                                      {optKey}
-                                    </button>
-                                  ))}
+                                  {(q.type === 'PG' ? ['A', 'B', 'C', 'D'] : ['BENAR', 'SALAH']).map((optKey) => {
+                                    const activeDraft = draftAnswerKeys.includes(optKey);
+                                    return (
+                                      <button
+                                        key={optKey}
+                                        type="button"
+                                        onClick={() => {
+                                          if (q.type === 'PG') {
+                                            setDraftAnswerKeys((prev) => {
+                                              if (prev.includes(optKey)) {
+                                                return prev.length > 1
+                                                  ? prev.filter((k) => k !== optKey)
+                                                  : prev;
+                                              }
+                                              return [...prev, optKey].sort();
+                                            });
+                                          } else {
+                                            setDraftAnswerKeys([optKey]);
+                                          }
+                                        }}
+                                        className={`px-3 py-1 rounded-lg text-xs font-extrabold border transition ${
+                                          activeDraft
+                                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                                        }`}
+                                      >
+                                        {optKey}
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                               </div>
 
@@ -1143,8 +1198,15 @@ export default function GradesAndCorrectionPanel({
                                 type="button"
                                 disabled={
                                   recalculatingKey ||
-                                  !draftAnswerKey ||
-                                  draftAnswerKey === q.correctAnswer
+                                  draftAnswerKeys.length === 0 ||
+                                  JSON.stringify(draftAnswerKeys) ===
+                                    JSON.stringify(
+                                      q.type === 'PG'
+                                        ? pgKeysList
+                                        : q.correctAnswer
+                                        ? [q.correctAnswer]
+                                        : []
+                                    )
                                 }
                                 onClick={() => handleSaveCorrectedAnswerKey(q.id)}
                                 className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white text-xs font-bold rounded-lg inline-flex items-center gap-1.5 shadow-xs transition"
@@ -1176,12 +1238,12 @@ export default function GradesAndCorrectionPanel({
                             />
                           )}
 
-                          {/* TAMPILAN JAWABAN PG */}
+                          {/* TAMPILAN JAWABAN PG (MENDUKUNG 1 MAUPUN >1 KUNCI & JAWABAN SISWA) */}
                           {q.type === 'PG' && (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                               {['A', 'B', 'C', 'D'].map((opt) => {
-                                const isKey = q.correctAnswer === opt;
-                                const isChosen = evalInfo.studentAnswer === opt;
+                                const isKey = pgKeysList.includes(opt);
+                                const isChosen = studentChosenArr.includes(opt);
                                 let optStyle = 'bg-white border-slate-200 text-slate-700';
                                 if (isKey) optStyle = 'bg-emerald-100/80 border-emerald-500 text-emerald-950 font-bold';
                                 else if (isChosen && !isKey)
@@ -1216,7 +1278,7 @@ export default function GradesAndCorrectionPanel({
                                   </div>
                                 );
                               })}
-                              {!evalInfo.studentAnswer && (
+                              {studentChosenArr.length === 0 && (
                                 <p className="col-span-full text-xs italic text-rose-600">
                                   *Siswa tidak memilih jawaban pada nomor ini.
                                 </p>
