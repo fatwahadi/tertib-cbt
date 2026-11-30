@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Activity, RefreshCw, PlusCircle, WifiOff, RotateCcw, Users } from 'lucide-react';
+import {
+  Activity, RefreshCw, PlusCircle, WifiOff, RotateCcw,
+  Users, Trash2, CheckCircle2, AlertTriangle
+} from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import LiveMonitoringExamSelector from '../common/LiveMonitoringExamSelector';
 
@@ -13,10 +16,13 @@ export default function LiveMonitoringPanel({
   showToast,
 }) {
   const [selectedExamId, setSelectedExamId] = useState('__NONE__');
+  const [statusFilter, setStatusFilter] = useState('ALL'); // ALL | WORKING | ISSUE | FINISHED
   const [sessions, setSessions] = useState([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [customMinutes, setCustomMinutes] = useState(10);
   const [updatingTimeId, setUpdatingTimeId] = useState(null);
+  const [togglingRetakeId, setTogglingRetakeId] = useState(null);
+  const [deletingSubId, setDeletingSubId] = useState(null);
 
   const activeExam =
     selectedExamId && selectedExamId !== '__NONE__'
@@ -82,6 +88,7 @@ export default function LiveMonitoringPanel({
     ? submissions.filter((s) => String(s.exam_id) === String(selectedExamId))
     : [];
 
+  // ==================== AKSI TAMBAH WAKTU ====================
   const handleAddTimeStudent = async (stu, minutesToAdd) => {
     if (!activeExam || !minutesToAdd || Number(minutesToAdd) <= 0) return;
     const mins = Number(minutesToAdd);
@@ -174,11 +181,76 @@ export default function LiveMonitoringPanel({
     }
   };
 
+  // ==================== AKSI IZIN ULANG & RESET UJIAN ====================
+  const handleToggleRetake = async (sub, stu) => {
+    if (!sub || !activeExam) return;
+    setTogglingRetakeId(sub.id);
+    try {
+      const nextVal = !sub.allow_retake;
+      const { error } = await supabase
+        .from('submissions')
+        .update({ allow_retake: nextVal })
+        .eq('id', sub.id);
+
+      if (error) {
+        showToast(`Gagal mengubah izin ulang: ${error.message}`, 'error');
+      } else {
+        if (nextVal) {
+          // Bersihkan sesi auto-save lama agar siswa masuk bersih saat mengulang
+          await supabase
+            .from('exam_sessions')
+            .delete()
+            .eq('exam_id', activeExam.id)
+            .eq('student_id', stu.id);
+        }
+        showToast(
+          nextVal
+            ? `Izin ulang ujian DIAKTIFKAN untuk ${stu.name}!`
+            : `Izin ulang ujian dinonaktifkan untuk ${stu.name}.`
+        );
+        fetchSessions();
+        if (refreshData) await refreshData();
+      }
+    } finally {
+      setTogglingRetakeId(null);
+    }
+  };
+
+  const handleDeleteSubmission = async (sub, stu) => {
+    if (!sub || !activeExam) return;
+    if (
+      !window.confirm(
+        `Hapus riwayat nilai & sesi milik "${stu.name}" pada ujian ini?\nSiswa akan dianggap belum pernah ujian dan bisa mengerjakan dari awal.`
+      )
+    ) {
+      return;
+    }
+    setDeletingSubId(sub.id);
+    try {
+      await supabase
+        .from('exam_sessions')
+        .delete()
+        .eq('exam_id', activeExam.id)
+        .eq('student_id', stu.id);
+
+      const { error } = await supabase.from('submissions').delete().eq('id', sub.id);
+      if (error) {
+        showToast(`Gagal menghapus data nilai: ${error.message}`, 'error');
+      } else {
+        showToast(`Riwayat nilai & sesi ${stu.name} berhasil dihapus (reset penuh).`);
+        fetchSessions();
+        if (refreshData) await refreshData();
+      }
+    } finally {
+      setDeletingSubId(null);
+    }
+  };
+
   const handleResetStudentSession = async (stu) => {
     if (!activeExam) return;
     if (
       !window.confirm(
-        `Reset data sesi live / auto-save milik "${stu.name}"?\nGunakan ini hanya jika siswa diminta mengulang dari awal.`
+        `Reset data sesi live / auto-save milik "${stu.name}"?\nGunakan ini jika layar siswa macet atau diminta mengulang dari soal nomor 1.`
       )
     ) {
       return;
@@ -214,22 +286,56 @@ export default function LiveMonitoringPanel({
   let workingCount = 0;
   let idleCount = 0;
   let submittedCount = 0;
+  let terminatedOrRetakeCount = 0;
   let notStartedCount = 0;
 
-  targetStudents.forEach((stu) => {
+  const enrichedRows = targetStudents.map((stu, idx) => {
     const sub = examSubmissions.find((s) => String(s.student_id) === String(stu.id));
     const sess = sessions.find((s) => String(s.student_id) === String(stu.id));
-    const isFinished = sub && !(sub.status === 'terminated' && sub.allow_retake);
+    const isTerminated = sub?.status === 'terminated';
+    const isRetakeAllowed = Boolean(sub?.allow_retake);
+    const isFinished = Boolean(sub) && !isRetakeAllowed;
 
-    if (isFinished) {
+    let category = 'NOT_STARTED'; // WORKING | IDLE | ISSUE | FINISHED | NOT_STARTED
+
+    if (sub && (isTerminated || isRetakeAllowed)) {
+      terminatedOrRetakeCount += 1;
+      category = 'ISSUE';
+    } else if (isFinished) {
       submittedCount += 1;
+      category = 'FINISHED';
     } else if (sess) {
       const diffSec = (Date.now() - new Date(sess.last_active || 0).getTime()) / 1000;
-      if (diffSec <= 110) workingCount += 1;
-      else idleCount += 1;
+      if (diffSec <= 110) {
+        workingCount += 1;
+        category = 'WORKING';
+      } else {
+        idleCount += 1;
+        category = 'IDLE';
+      }
     } else {
       notStartedCount += 1;
+      category = 'NOT_STARTED';
     }
+
+    return {
+      idx,
+      stu,
+      sub,
+      sess,
+      isTerminated,
+      isRetakeAllowed,
+      isFinished,
+      category,
+    };
+  });
+
+  const filteredRows = enrichedRows.filter((row) => {
+    if (statusFilter === 'ALL') return true;
+    if (statusFilter === 'WORKING') return row.category === 'WORKING';
+    if (statusFilter === 'ISSUE') return row.category === 'ISSUE' || row.category === 'IDLE';
+    if (statusFilter === 'FINISHED') return row.category === 'FINISHED';
+    return true;
   });
 
   return (
@@ -242,7 +348,9 @@ export default function LiveMonitoringPanel({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="font-bold text-slate-800 text-base">Live Monitoring & Tambahan Waktu</h2>
+                <h2 className="font-bold text-slate-800 text-base">
+                  Live Monitoring, Tambah Waktu & Izin Ulang Ujian
+                </h2>
                 {activeExam && (
                   <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-extrabold rounded-full uppercase animate-pulse">
                     LIVE 8s
@@ -250,7 +358,7 @@ export default function LiveMonitoringPanel({
                 )}
               </div>
               <p className="text-xs text-slate-500">
-                Pilih kelas terlebih dahulu untuk memuat status pengerjaan siswa secara real-time.
+                Pantau progres peserta secara real-time, tambah waktu pengerjaan, atau berikan izin ulang ujian dalam satu layar.
               </p>
             </div>
           </div>
@@ -284,27 +392,73 @@ export default function LiveMonitoringPanel({
           users={users}
           currentUser={currentUser}
           selectedExamId={selectedExamId}
-          onSelectExam={(id) => setSelectedExamId(id)}
+          onSelectExam={(id) => {
+            setSelectedExamId(id);
+            setStatusFilter('ALL');
+          }}
         />
 
         {activeExam && (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                <span className="text-[11px] font-bold text-emerald-700 block">🟢 Sedang Mengerjakan</span>
-                <span className="text-xl font-extrabold text-emerald-900">{workingCount} Siswa</span>
-              </div>
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
-                <span className="text-[11px] font-bold text-amber-700 block">🟡 Sinyal Terputus / Diam</span>
-                <span className="text-xl font-extrabold text-amber-900">{idleCount} Siswa</span>
-              </div>
-              <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
-                <span className="text-[11px] font-bold text-indigo-700 block">✅ Sudah Selesai</span>
-                <span className="text-xl font-extrabold text-indigo-900">{submittedCount} Siswa</span>
-              </div>
+            {/* 5 Kartu Status Peserta (Bisa Diklik sebagai Filter Cepat) */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setStatusFilter('ALL')}
+                className={`p-3 rounded-xl border text-left transition ${
+                  statusFilter === 'ALL'
+                    ? 'bg-slate-800 text-white border-slate-800 shadow-xs'
+                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                }`}
+              >
+                <span className="text-[11px] font-bold opacity-80 block">👥 Total Peserta</span>
+                <span className="text-lg font-extrabold">{targetStudents.length} Siswa</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStatusFilter('WORKING')}
+                className={`p-3 rounded-xl border text-left transition ${
+                  statusFilter === 'WORKING'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                    : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                <span className="text-[11px] font-bold opacity-85 block">🟢 Sedang Aktif</span>
+                <span className="text-lg font-extrabold">{workingCount} Siswa</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStatusFilter('ISSUE')}
+                className={`p-3 rounded-xl border text-left transition ${
+                  statusFilter === 'ISSUE'
+                    ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                    : 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-900'
+                }`}
+              >
+                <span className="text-[11px] font-bold opacity-85 block">⛔ Dihentikan / Putus</span>
+                <span className="text-lg font-extrabold">
+                  {terminatedOrRetakeCount + idleCount} Siswa
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStatusFilter('FINISHED')}
+                className={`p-3 rounded-xl border text-left transition ${
+                  statusFilter === 'FINISHED'
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                    : 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-900'
+                }`}
+              >
+                <span className="text-[11px] font-bold opacity-85 block">✅ Sudah Selesai</span>
+                <span className="text-lg font-extrabold">{submittedCount} Siswa</span>
+              </button>
+
               <div className="p-3 rounded-xl bg-slate-100 border border-slate-200">
                 <span className="text-[11px] font-bold text-slate-600 block">⚪ Belum Masuk</span>
-                <span className="text-xl font-extrabold text-slate-800">{notStartedCount} Siswa</span>
+                <span className="text-lg font-extrabold text-slate-800">{notStartedCount} Siswa</span>
               </div>
             </div>
 
@@ -361,7 +515,7 @@ export default function LiveMonitoringPanel({
             Silakan Pilih Kelas Terlebih Dahulu
           </h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Klik kotak dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> di atas untuk memilih kelas dan mata pelajaran yang ingin dipantau.
+            Klik kotak dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> di atas untuk memantau peserta, menambah waktu, atau memberikan izin ulang ujian.
           </p>
         </div>
       ) : (
@@ -372,38 +526,47 @@ export default function LiveMonitoringPanel({
                 <tr>
                   <th className="px-4 py-3 w-10 text-center">No</th>
                   <th className="px-4 py-3">Peserta ({activeExam?.target_class})</th>
-                  <th className="px-4 py-3">Status Live</th>
+                  <th className="px-4 py-3">Status Live & Nilai</th>
                   <th className="px-4 py-3">Progres Jawaban</th>
                   <th className="px-4 py-3">Sisa Waktu</th>
-                  <th className="px-4 py-3 text-right">Tambah Waktu / Aksi</th>
+                  <th className="px-4 py-3 text-right">Aksi (Waktu / Izin Ulang)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {targetStudents.map((stu, idx) => {
-                  const sub = examSubmissions.find((s) => String(s.student_id) === String(stu.id));
-                  const sess = sessions.find((s) => String(s.student_id) === String(stu.id));
+                {filteredRows.map(({ idx, stu, sub, sess, isTerminated, isRetakeAllowed, isFinished }) => {
                   const totalQ = activeExam?.questions?.length || sess?.total_questions || 0;
                   const answeredQ = sess?.answered_count || 0;
                   const pct = totalQ > 0 ? Math.min(100, Math.round((answeredQ / totalQ) * 100)) : 0;
 
-                  const isFinished = sub && !(sub.status === 'terminated' && sub.allow_retake);
                   let liveBadge = (
                     <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">
                       ⚪ Belum Masuk
                     </span>
                   );
 
-                  if (isFinished) {
-                    liveBadge =
-                      sub.status === 'terminated' ? (
-                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700">
-                          ⛔ Dihentikan (Nilai: {sub.total_score})
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-700">
-                          ✅ Selesai (Nilai: {sub.total_score})
+                  if (sub) {
+                    if (isRetakeAllowed) {
+                      liveBadge = (
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 inline-flex items-center gap-1">
+                          <RotateCcw className="w-3 h-3" />
+                          Izin Ulang Aktif (Nilai Lama: {sub.total_score})
                         </span>
                       );
+                    } else if (isTerminated) {
+                      liveBadge = (
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 inline-flex items-center gap-1">
+                          <AlertTriangle className="w-3 h-3" />
+                          Dihentikan ({sub.violations?.length || 3}x) • Nilai: {sub.total_score}
+                        </span>
+                      );
+                    } else {
+                      liveBadge = (
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-700 inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Selesai (Nilai: {sub.total_score})
+                        </span>
+                      );
+                    }
                   } else if (sess) {
                     const diffSec = Math.max(
                       0,
@@ -428,11 +591,18 @@ export default function LiveMonitoringPanel({
                   }
 
                   return (
-                    <tr key={stu.id} className="hover:bg-slate-50">
+                    <tr
+                      key={stu.id}
+                      className={`hover:bg-slate-50 ${
+                        isTerminated && !isRetakeAllowed ? 'bg-rose-50/40' : ''
+                      }`}
+                    >
                       <td className="px-4 py-3 text-center font-bold text-slate-500">{idx + 1}</td>
                       <td className="px-4 py-3">
                         <p className="font-bold text-slate-800">{stu.name}</p>
-                        <p className="text-[11px] text-slate-500 font-mono">@{stu.username}</p>
+                        <p className="text-[11px] text-slate-500 font-mono">
+                          @{stu.username} {stu.exam_number ? `• No. ${stu.exam_number}` : ''}
+                        </p>
                       </td>
                       <td className="px-4 py-3">{liveBadge}</td>
                       <td className="px-4 py-3 min-w-[140px]">
@@ -476,7 +646,42 @@ export default function LiveMonitoringPanel({
                         )}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
-                        {!isFinished ? (
+                        {sub ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={togglingRetakeId === sub.id}
+                              onClick={() => handleToggleRetake(sub, stu)}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                                sub.allow_retake
+                                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                  : 'bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300'
+                              }`}
+                              title="Izinkan siswa mengerjakan ulang ujian ini"
+                            >
+                              {togglingRetakeId === sub.id ? (
+                                <RefreshCw className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <RotateCcw className="w-3 h-3" />
+                              )}
+                              <span>{sub.allow_retake ? 'Izin Ulang Aktif ✓' : 'Izinkan Ulang'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={deletingSubId === sub.id}
+                              onClick={() => handleDeleteSubmission(sub, stu)}
+                              className="p-1.5 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white rounded-lg transition"
+                              title="Hapus Riwayat Nilai (Ulang Penuh dari Awal)"
+                            >
+                              {deletingSubId === sub.id ? (
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        ) : (
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
@@ -507,18 +712,16 @@ export default function LiveMonitoringPanel({
                               </button>
                             )}
                           </div>
-                        ) : (
-                          <span className="text-[11px] text-slate-400 font-semibold">Terkunci</span>
                         )}
                       </td>
                     </tr>
                   );
                 })}
 
-                {targetStudents.length === 0 && (
+                {filteredRows.length === 0 && (
                   <tr>
                     <td colSpan="6" className="text-center py-8 text-slate-400 text-sm">
-                      Tidak ada siswa terdaftar di kelas <b>{activeExam?.target_class}</b>.
+                      Tidak ada peserta yang sesuai dengan filter status saat ini.
                     </td>
                   </tr>
                 )}
