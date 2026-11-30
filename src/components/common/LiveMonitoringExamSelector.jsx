@@ -4,8 +4,9 @@ import { Search, Filter, Calendar, UserCheck, BookOpen, ChevronDown, Check, X } 
 /**
  * Komponen pemilih paket ujian yang ramah pengguna untuk Live Monitoring.
  * Fitur:
- * 1. Mode Pengawas: Semua guru bisa memantau seluruh ujian (atau filter hanya soal miliknya sendiri).
- * 2. Filter otomatis "Jadwal Hari Ini" (opsional / bisa dialihkan ke Semua Jadwal).
+ * 1. Mode Pengawas: Guru bisa memantau ujian jadwal hari ini (atau filter hanya soal miliknya sendiri).
+ * 2. Kunci Keamanan Non-Admin: Tombol "Tampilkan Semua Jadwal" hanya tersedia untuk role Admin.
+ *    Untuk Guru/Pengawas, daftar otomatis terkunci pada jadwal hari ini saja.
  * 3. Filter Tingkat/Kelas (7A, 8A, 9A, dll) + Kotak Pencarian Mapel / Judul / Nama Guru.
  * 4. Sinkronisasi otomatis: saat filter kelas/mode diganti, ujian aktif otomatis menyesuaikan.
  */
@@ -17,13 +18,22 @@ export default function LiveMonitoringExamSelector({
   selectedExamId,
   onSelectExam,
 }) {
+  const isAdmin = currentUser?.role === 'admin';
+
   const [scopeFilter, setScopeFilter] = useState('all'); // 'all' | 'mine'
-  const [onlyToday, setOnlyToday] = useState(false);
+  const [onlyToday, setOnlyToday] = useState(!isAdmin);
   const [classFilter, setClassFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
   const dropdownRef = useRef(null);
+
+  // Pastikan non-admin selalu terkunci pada jadwal hari ini saja
+  useEffect(() => {
+    if (!isAdmin) {
+      setOnlyToday(true);
+    }
+  }, [isAdmin]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -51,20 +61,57 @@ export default function LiveMonitoringExamSelector({
     return `${y}-${m}-${d}`;
   }, []);
 
+  // Kumpulkan ID ujian yang terjadwal hari ini (mendukung struktur s.exam_id maupun s.slots)
   const todayExamIds = useMemo(() => {
     const ids = new Set();
+    const todaySlots = [];
+
     (schedules || []).forEach((s) => {
-      if (s.exam_date === todayStr && s.exam_id) {
+      if (s.exam_date !== todayStr) return;
+
+      if (s.exam_id) {
         ids.add(String(s.exam_id));
       }
-    });
-    return ids;
-  }, [schedules, todayStr]);
 
-  // Ekstrak daftar tingkat/kelas unik dari target_class
+      if (Array.isArray(s.slots)) {
+        s.slots.forEach((slot) => {
+          if (slot.exam_id) {
+            ids.add(String(slot.exam_id));
+          }
+          todaySlots.push({
+            subject: String(slot.subject || '').trim().toLowerCase(),
+            className: String(slot.class_name || slot.target_class || '').trim().toUpperCase(),
+          });
+        });
+      }
+    });
+
+    if (todaySlots.length > 0) {
+      (exams || []).forEach((ex) => {
+        const exSubj = String(ex.subject || '').trim().toLowerCase();
+        const exClass = String(ex.target_class || '').trim().toUpperCase();
+        const exClassTokens = exClass.split(/[,;/\s]+/).filter(Boolean);
+
+        const matched = todaySlots.some((ts) => {
+          if (!ts.subject || ts.subject !== exSubj) return false;
+          if (!ts.className) return true;
+          return exClass === ts.className || exClassTokens.includes(ts.className);
+        });
+
+        if (matched) {
+          ids.add(String(ex.id));
+        }
+      });
+    }
+
+    return ids;
+  }, [schedules, exams, todayStr]);
+
+  // Ekstrak daftar tingkat/kelas unik dari paket ujian yang relevan
   const availableClasses = useMemo(() => {
     const set = new Set();
     (exams || []).forEach((ex) => {
+      if ((!isAdmin || onlyToday) && !todayExamIds.has(String(ex.id))) return;
       const raw = String(ex.target_class || '').trim().toUpperCase();
       if (!raw) return;
       raw.split(/[,;/]+/).forEach((part) => {
@@ -73,18 +120,19 @@ export default function LiveMonitoringExamSelector({
       });
     });
     return Array.from(set).sort();
-  }, [exams]);
+  }, [exams, isAdmin, onlyToday, todayExamIds]);
 
   // Saring daftar paket ujian berdasarkan filter bertingkat & pencarian
   const filteredExams = useMemo(() => {
     const kw = searchQuery.trim().toLowerCase();
+    const enforceToday = !isAdmin || onlyToday;
 
     return (exams || []).filter((ex) => {
       if (scopeFilter === 'mine' && currentUser?.id && String(ex.teacher_id) !== String(currentUser.id)) {
         return false;
       }
 
-      if (onlyToday && !todayExamIds.has(String(ex.id))) {
+      if (enforceToday && !todayExamIds.has(String(ex.id))) {
         return false;
       }
 
@@ -113,7 +161,7 @@ export default function LiveMonitoringExamSelector({
 
       return true;
     });
-  }, [exams, scopeFilter, currentUser, onlyToday, todayExamIds, classFilter, searchQuery, teacherNameMap]);
+  }, [exams, scopeFilter, currentUser, isAdmin, onlyToday, todayExamIds, classFilter, searchQuery, teacherNameMap]);
 
   // Sinkronisasi otomatis: jika ujian aktif saat ini tidak termasuk dalam hasil filter baru,
   // langsung pindahkan ke ujian pertama yang sesuai dengan filter (atau kosongkan jika tidak ada).
@@ -169,18 +217,26 @@ export default function LiveMonitoringExamSelector({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setOnlyToday((prev) => !prev)}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition ${
-            onlyToday
-              ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <Calendar className="w-3.5 h-3.5" />
-          <span>{onlyToday ? '✓ Jadwal Hari Ini Saja' : 'Tampilkan Semua Jadwal'}</span>
-        </button>
+        {/* Tombol Tampilkan Semua Jadwal hanya muncul untuk Admin; Non-Admin terkunci pada Jadwal Hari Ini */}
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={() => setOnlyToday((prev) => !prev)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition ${
+              onlyToday
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            <span>{onlyToday ? '✓ Jadwal Hari Ini Saja' : 'Tampilkan Semua Jadwal'}</span>
+          </button>
+        ) : (
+          <div className="px-3 py-1.5 rounded-xl text-xs font-bold border bg-emerald-50 border-emerald-200 text-emerald-800 inline-flex items-center gap-1.5">
+            <Calendar className="w-3.5 h-3.5" />
+            <span>Jadwal Ujian Hari Ini</span>
+          </div>
+        )}
       </div>
 
       {/* Baris 2: Filter Bertingkat (Kelas + Searchable Dropdown Mapel) */}
@@ -233,7 +289,7 @@ export default function LiveMonitoringExamSelector({
               ) : (
                 <span className="text-xs sm:text-sm text-slate-500 font-medium">
                   {filteredExams.length === 0
-                    ? `Belum ada paket ujian untuk ${classFilter === 'ALL' ? 'filter ini' : `Kelas ${classFilter}`}`
+                    ? `Belum ada paket ujian terjadwal hari ini untuk ${classFilter === 'ALL' ? 'filter ini' : `Kelas ${classFilter}`}`
                     : `Pilih Mata Pelajaran / Paket Ujian (${filteredExams.length} tersedia)...`}
                 </span>
               )}
@@ -273,7 +329,7 @@ export default function LiveMonitoringExamSelector({
               <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
                 {filteredExams.length === 0 ? (
                   <div className="p-4 text-center text-xs text-slate-500">
-                    Tidak ada paket ujian yang cocok dengan filter ini.
+                    Tidak ada paket ujian terjadwal hari ini yang cocok dengan filter ini.
                   </div>
                 ) : (
                   filteredExams.map((ex) => {
