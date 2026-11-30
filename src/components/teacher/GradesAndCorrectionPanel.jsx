@@ -6,7 +6,12 @@ import {
   Users, Filter, MessageSquare, Save, HelpCircle, UserX, Edit3
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { calculateAutoQuestionScore, getPGCorrectAnswers } from '../../utils/examHelpers';
+import {
+  calculateAutoQuestionScore,
+  getPGCorrectAnswers,
+  normalizeQuestionsScale100,
+  calculateExamScores,
+} from '../../utils/examHelpers';
 import MathText from '../common/MathText';
 
 export default function GradesAndCorrectionPanel({
@@ -47,15 +52,19 @@ export default function GradesAndCorrectionPanel({
   const [draftAnswerKeys, setDraftAnswerKeys] = useState([]);
   const [recalculatingKey, setRecalculatingKey] = useState(false);
 
-  // Helper mengambil objek exam beserta array questions secara on-demand
+  // Helper mengambil objek exam beserta array questions secara on-demand & ternormalisasi skala 100
   const getFullExam = async (examId) => {
     if (!examId) return null;
     if (fullExamsCache[examId]) return fullExamsCache[examId];
 
     const localExam = exams.find((e) => e.id === examId);
     if (localExam && Array.isArray(localExam.questions)) {
-      setFullExamsCache((prev) => ({ ...prev, [examId]: localExam }));
-      return localExam;
+      const normalized = {
+        ...localExam,
+        questions: normalizeQuestionsScale100(localExam.questions),
+      };
+      setFullExamsCache((prev) => ({ ...prev, [examId]: normalized }));
+      return normalized;
     }
 
     setLoadingExamDetail(true);
@@ -66,8 +75,12 @@ export default function GradesAndCorrectionPanel({
         .eq('id', examId)
         .single();
       if (!error && data) {
-        setFullExamsCache((prev) => ({ ...prev, [examId]: data }));
-        return data;
+        const normalized = {
+          ...data,
+          questions: normalizeQuestionsScale100(data.questions || []),
+        };
+        setFullExamsCache((prev) => ({ ...prev, [examId]: normalized }));
+        return normalized;
       }
     } finally {
       setLoadingExamDetail(false);
@@ -172,11 +185,11 @@ export default function GradesAndCorrectionPanel({
     setDetailModalData({ sub, exam: fullExam, student });
   };
 
-  // Simpan Ralat Kunci Jawaban & Hitung Ulang Nilai Massal Satu Paket Ujian
+  // Simpan Ralat Kunci Jawaban & Hitung Ulang Nilai Massal Satu Paket Ujian (Skala 100 + Gabungan 60:40)
   const handleSaveCorrectedAnswerKey = async (questionId) => {
     if (!detailModalData || recalculatingKey || draftAnswerKeys.length === 0) return;
     const targetExam = detailModalData.exam;
-    const currentQuestions = targetExam.questions || [];
+    const currentQuestions = normalizeQuestionsScale100(targetExam.questions || []);
 
     const targetQuestion = currentQuestions.find((q) => q.id === questionId);
     if (!targetQuestion) {
@@ -222,10 +235,10 @@ export default function GradesAndCorrectionPanel({
         return;
       }
 
-      // 3. Ambil seluruh submissions milik paket ujian ini saja (hemat egress)
+      // 3. Ambil seluruh submissions milik paket ujian ini saja
       const { data: examSubs, error: subsFetchErr } = await supabase
         .from('submissions')
-        .select('id, answers, pg_score, essay_score, total_score')
+        .select('id, answers, pg_score, essay_score, essay_detail, is_essay_graded, total_score')
         .eq('exam_id', targetExam.id);
 
       if (subsFetchErr) {
@@ -233,50 +246,33 @@ export default function GradesAndCorrectionPanel({
         return;
       }
 
-      // 4. Hitung ulang skor otomatis (non-esai) di memori browser dengan normalisasi skala 100
-      const essayQuestions = updatedQuestions.filter((q) => q.type === 'ESAI');
-      const autoQuestions = updatedQuestions.filter((q) => q.type !== 'ESAI');
-      const totalEssayPoints = essayQuestions.reduce((sum, q) => sum + (Number(q.points) || 0), 0);
-      const remainingForAuto = Math.max(0, 100 - totalEssayPoints);
-
-      const totalAutoCents = Math.round(remainingForAuto * 100);
-      const baseCents = autoQuestions.length > 0 ? Math.floor(totalAutoCents / autoQuestions.length) : 0;
-      const remainderCents = autoQuestions.length > 0 ? totalAutoCents % autoQuestions.length : 0;
-
-      const normalizedAutoQs = autoQuestions.map((q, idx) => {
-        const ptsCents = baseCents + (idx < remainderCents ? 1 : 0);
-        return { ...q, points: Number((ptsCents / 100).toFixed(2)) };
-      });
-
+      // 4. Hitung ulang seluruh siswa memakai standar 100 Objektif + 100 Esai (60% : 40%)
       let changedCount = 0;
       let updatedActiveSub = detailModalData.sub;
       const updatePromises = [];
 
       (examSubs || []).forEach((s) => {
-        let earnedAutoPoints = 0;
-        normalizedAutoQs.forEach((q) => {
-          earnedAutoPoints += calculateAutoQuestionScore(q, s.answers?.[q.id]);
-        });
-
-        const newPgScore = Number(Math.min(100, earnedAutoPoints).toFixed(2));
-        const existingEssayScore = Number(s.essay_score) || 0;
-        const newTotalScore = Math.min(100, Math.round(newPgScore + existingEssayScore));
+        const resScore = calculateExamScores(
+          updatedQuestions,
+          s.answers,
+          s.essay_detail || {},
+          Boolean(s.is_essay_graded)
+        );
 
         if (s.id === detailModalData.sub.id) {
           updatedActiveSub = {
             ...detailModalData.sub,
-            pg_score: newPgScore,
-            total_score: newTotalScore,
+            pg_score: resScore.pgScore,
+            total_score: resScore.totalScore,
           };
         }
 
-        // Hanya kirim update ke Supabase jika angka pg_score atau total_score benar-benar berubah
-        if (Number(s.pg_score) !== newPgScore || Number(s.total_score) !== newTotalScore) {
+        if (Number(s.pg_score) !== resScore.pgScore || Number(s.total_score) !== resScore.totalScore) {
           changedCount += 1;
           updatePromises.push(
             supabase
               .from('submissions')
-              .update({ pg_score: newPgScore, total_score: newTotalScore })
+              .update({ pg_score: resScore.pgScore, total_score: resScore.totalScore })
               .eq('id', s.id)
           );
         }
@@ -385,13 +381,14 @@ export default function GradesAndCorrectionPanel({
   // Hitung Analisis Butir Soal
   const itemAnalysisRows = useMemo(() => {
     if (subTab !== 'analysis' || !activeAnalysisExam?.id) return [];
-    const examObj = fullExamsCache[activeAnalysisExam.id] || exams.find((e) => e.id === activeAnalysisExam.id);
-    if (!examObj || !Array.isArray(examObj.questions)) return [];
+    const rawExamObj = fullExamsCache[activeAnalysisExam.id] || exams.find((e) => e.id === activeAnalysisExam.id);
+    if (!rawExamObj || !Array.isArray(rawExamObj.questions)) return [];
 
-    const relevantSubs = baseFilteredSubmissions.filter((s) => s.exam_id === examObj.id);
+    const normalizedQuestions = normalizeQuestionsScale100(rawExamObj.questions);
+    const relevantSubs = baseFilteredSubmissions.filter((s) => s.exam_id === rawExamObj.id);
     if (relevantSubs.length === 0) return [];
 
-    return examObj.questions.map((q, idx) => {
+    return normalizedQuestions.map((q, idx) => {
       const maxPts = Number(q.points) || 0;
       let fullCorrectCount = 0;
       let partialCount = 0;
@@ -479,8 +476,8 @@ export default function GradesAndCorrectionPanel({
         Kelas: stu?.class_name || '-',
         Mata_Pelajaran: ex?.subject || '-',
         Judul_Ujian: ex?.title || '-',
-        Skor_Otomatis: sub.pg_score,
-        Skor_Esai: sub.essay_score,
+        Skor_Objektif_100: sub.pg_score,
+        Skor_Esai_100: sub.essay_score,
         Nilai_Akhir: score,
         Keterangan_KKM: score >= Number(kkmValue) ? `Tuntas (>= ${kkmValue})` : `Belum Tuntas (< ${kkmValue})`,
         Status_Koreksi: sub.is_essay_graded ? 'Final' : 'Menunggu Koreksi Esai',
@@ -513,7 +510,7 @@ export default function GradesAndCorrectionPanel({
           <div>
             <h2 className="font-bold text-slate-800 text-sm">Rekap Nilai, Evaluasi Jawaban & Koreksi</h2>
             <p className="text-xs text-slate-500">
-              Filter per kelas & mata pelajaran, arahkan kursor pada ikon aksi untuk melihat fungsi masing-masing tombol.
+              Skala 100 Objektif + Skala 100 Esai (Proporsi Akhir Campuran: <b>60% Objektif + 40% Esai</b>).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -603,7 +600,7 @@ export default function GradesAndCorrectionPanel({
             type="button"
             onClick={() => setSubTab('list')}
             className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-              subTab === 'list' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              subTab === 'list' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             <Users className="w-3.5 h-3.5" />
@@ -613,7 +610,7 @@ export default function GradesAndCorrectionPanel({
             type="button"
             onClick={handleSwitchToAnalysis}
             className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
-              subTab === 'analysis' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              subTab === 'analysis' ? 'bg-white text-indigo-700 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             <BarChart3 className="w-3.5 h-3.5" />
@@ -660,7 +657,7 @@ export default function GradesAndCorrectionPanel({
                 onClick={() => setStatusFilter(pill.id)}
                 className={`px-3 py-1.5 rounded-full text-[11px] font-bold border transition ${
                   statusFilter === pill.id
-                    ? `${pill.activeCls} border-transparent shadow-xs`
+                    ? `${pill.activeCls} border-transparent shadow-2xs`
                     : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                 }`}
               >
@@ -726,7 +723,7 @@ export default function GradesAndCorrectionPanel({
                     <tr>
                       <th className="px-4 py-3">Siswa & Kelas</th>
                       <th className="px-4 py-3">Mata Pelajaran & Ujian</th>
-                      <th className="px-4 py-3">Skor Auto / Esai</th>
+                      <th className="px-4 py-3">Objektif / Esai (Skala 100)</th>
                       <th className="px-4 py-3">Nilai Akhir (KKM {kkmValue})</th>
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3 text-right">Aksi & Koreksi</th>
@@ -757,7 +754,7 @@ export default function GradesAndCorrectionPanel({
                             <span className="text-slate-700 text-xs font-medium">{ex?.title}</span>
                           </td>
                           <td className="px-4 py-3.5 text-xs">
-                            Auto: <b>{sub.pg_score}</b> | Esai: <b>{sub.essay_score}</b>
+                            Obj: <b>{sub.pg_score}</b> | Esai: <b>{sub.essay_score}</b>
                           </td>
                           <td className="px-4 py-3.5">
                             <div className="flex items-center gap-2">
@@ -994,7 +991,7 @@ export default function GradesAndCorrectionPanel({
 
             {/* Toolbar Ringkasan & Toggle Hanya yang Salah */}
             {(() => {
-              const allQuestions = detailModalData.exam?.questions || [];
+              const allQuestions = normalizeQuestionsScale100(detailModalData.exam?.questions || []);
               const evaluatedList = allQuestions.map((q, idx) => ({
                 q,
                 idx,
@@ -1183,7 +1180,7 @@ export default function GradesAndCorrectionPanel({
                                         }}
                                         className={`px-3 py-1 rounded-lg text-xs font-extrabold border transition ${
                                           activeDraft
-                                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
                                             : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                                         }`}
                                       >
@@ -1209,7 +1206,7 @@ export default function GradesAndCorrectionPanel({
                                     )
                                 }
                                 onClick={() => handleSaveCorrectedAnswerKey(q.id)}
-                                className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white text-xs font-bold rounded-lg inline-flex items-center gap-1.5 shadow-xs transition"
+                                className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white text-xs font-bold rounded-lg inline-flex items-center gap-1.5 shadow-2xs transition"
                               >
                                 {recalculatingKey ? (
                                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
