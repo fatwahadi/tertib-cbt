@@ -2127,10 +2127,12 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
       {/* TAB 6: NILAI & KOREKSI ESAI */}
       {tab === 'grades' && (
         <GradesAndCorrectionPanel
+          exams={exams}
           myExams={myExams}
           mySubmissions={mySubmissions}
           users={users}
-          onOpenGradingModal={openEssayGradingModal}
+          openEssayGradingModal={openEssayGradingModal}
+          refreshData={refreshData}
           showToast={showToast}
         />
       )}
