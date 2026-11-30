@@ -158,14 +158,14 @@ export default function AdminDashboard({
   const [tokenSessionFilter, setTokenSessionFilter] = useState('ALL');
   const [tokenClassFilter, setTokenClassFilter] = useState('ALL');
 
-  // State Izin Ulang Ujian (dengan dropdown mapel)
+  // State Izin Ulang Ujian (WAJIB pilih kelas terlebih dahulu: '')
+  const [retakeClassFilter, setRetakeClassFilter] = useState('');
   const [retakeSubjectFilter, setRetakeSubjectFilter] = useState('ALL');
-  const [retakeClassFilter, setRetakeClassFilter] = useState('ALL');
   const [togglingRetakeId, setTogglingRetakeId] = useState(null);
   const [deletingSubId, setDeletingSubId] = useState(null);
 
-  // State Lihat Nilai Seluruh Mapel
-  const [gradeClassFilter, setGradeClassFilter] = useState('ALL');
+  // State Lihat Nilai Seluruh Mapel (WAJIB pilih kelas terlebih dahulu: '')
+  const [gradeClassFilter, setGradeClassFilter] = useState('');
   const [gradeSubjectFilter, setGradeSubjectFilter] = useState('ALL');
   const [gradeExamFilter, setGradeExamFilter] = useState('ALL');
   const [reportClassFilter, setReportClassFilter] = useState('');
@@ -1219,14 +1219,33 @@ export default function AdminDashboard({
     }
   };
 
-  // ==================== IZIN ULANG UJIAN ====================
-  const filteredRetakeSubmissions = submissions.filter((sub) => {
-    const ex = exams.find((e) => e.id === sub.exam_id);
-    const stu = users.find((u) => u.id === sub.student_id);
-    if (retakeSubjectFilter !== 'ALL' && ex?.subject !== retakeSubjectFilter) return false;
-    if (retakeClassFilter !== 'ALL' && stu?.class_name !== retakeClassFilter) return false;
-    return true;
-  });
+  // ==================== IZIN ULANG UJIAN (WAJIB PILIH KELAS) ====================
+  const isRetakeClassSelected = Boolean(retakeClassFilter);
+
+  const availableRetakeSubjects = isRetakeClassSelected
+    ? [
+        ...new Set(
+          submissions
+            .filter((sub) => {
+              const stu = users.find((u) => String(u.id) === String(sub.student_id));
+              return String(stu?.class_name || '').trim().toUpperCase() === retakeClassFilter;
+            })
+            .map((sub) => exams.find((e) => String(e.id) === String(sub.exam_id))?.subject)
+            .filter(Boolean)
+        ),
+      ].sort()
+    : [];
+
+  const filteredRetakeSubmissions = isRetakeClassSelected
+    ? submissions.filter((sub) => {
+        const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
+        const stu = users.find((u) => String(u.id) === String(sub.student_id));
+        const stuCls = String(stu?.class_name || '').trim().toUpperCase();
+        if (stuCls !== retakeClassFilter) return false;
+        if (retakeSubjectFilter !== 'ALL' && ex?.subject !== retakeSubjectFilter) return false;
+        return true;
+      })
+    : [];
 
   const handleToggleRetake = async (sub) => {
     setTogglingRetakeId(sub.id);
@@ -1263,33 +1282,67 @@ export default function AdminDashboard({
     }
   };
 
-  // ==================== LIHAT NILAI SELURUH MAPEL ====================
-  const filteredGradeSubmissions = submissions.filter((sub) => {
-    const stu = users.find((u) => u.id === sub.student_id);
-    const ex = exams.find((e) => e.id === sub.exam_id);
-    if (gradeClassFilter !== 'ALL' && stu?.class_name !== gradeClassFilter) return false;
-    if (gradeSubjectFilter !== 'ALL' && ex?.subject !== gradeSubjectFilter) return false;
-    if (gradeExamFilter !== 'ALL' && sub.exam_id !== gradeExamFilter) return false;
-    return true;
-  });
+  // ==================== LIHAT NILAI SELURUH MAPEL (WAJIB PILIH KELAS) ====================
+  const isGradeClassSelected = Boolean(gradeClassFilter);
+
+  const availableGradeClassSubjects = isGradeClassSelected
+    ? [
+        ...new Set(
+          submissions
+            .filter((sub) => {
+              const stu = users.find((u) => String(u.id) === String(sub.student_id));
+              return String(stu?.class_name || '').trim().toUpperCase() === gradeClassFilter;
+            })
+            .map((sub) => exams.find((e) => String(e.id) === String(sub.exam_id))?.subject)
+            .filter(Boolean)
+        ),
+      ].sort()
+    : [];
+
+  const availableGradeClassExams = isGradeClassSelected
+    ? exams.filter((ex) => {
+        const target = String(ex.target_class || '').toUpperCase();
+        const tokens = target.split(/[,;/\s]+/).filter(Boolean);
+        const matchesClass = target === gradeClassFilter || tokens.includes(gradeClassFilter);
+        if (!matchesClass) return false;
+        if (gradeSubjectFilter !== 'ALL' && ex.subject !== gradeSubjectFilter) return false;
+        return true;
+      })
+    : [];
+
+  const filteredGradeSubmissions = isGradeClassSelected
+    ? submissions.filter((sub) => {
+        const stu = users.find((u) => String(u.id) === String(sub.student_id));
+        const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
+        const stuCls = String(stu?.class_name || '').trim().toUpperCase();
+        if (stuCls !== gradeClassFilter) return false;
+        if (gradeSubjectFilter !== 'ALL' && ex?.subject !== gradeSubjectFilter) return false;
+        if (gradeExamFilter !== 'ALL' && String(sub.exam_id) !== String(gradeExamFilter)) return false;
+        return true;
+      })
+    : [];
 
   const exportAllGradesToExcel = () => {
+    if (!isGradeClassSelected) {
+      showToast('Silakan pilih kelas terlebih dahulu sebelum mengunduh rekap nilai.', 'error');
+      return;
+    }
     if (filteredGradeSubmissions.length === 0) {
       showToast('Tidak ada data nilai pada filter yang dipilih.', 'error');
       return;
     }
 
     const sortedList = [...filteredGradeSubmissions].sort((a, b) => {
-      const stuA = users.find((u) => u.id === a.student_id);
-      const stuB = users.find((u) => u.id === b.student_id);
+      const stuA = users.find((u) => String(u.id) === String(a.student_id));
+      const stuB = users.find((u) => String(u.id) === String(b.student_id));
       const clsCompare = (stuA?.class_name || '').localeCompare(stuB?.class_name || '');
       if (clsCompare !== 0) return clsCompare;
       return (stuA?.name || '').localeCompare(stuB?.name || '');
     });
 
     const rows = sortedList.map((sub, idx) => {
-      const stu = users.find((u) => u.id === sub.student_id);
-      const ex = exams.find((e) => e.id === sub.exam_id);
+      const stu = users.find((u) => String(u.id) === String(sub.student_id));
+      const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
       return {
         No: idx + 1,
         No_Peserta: stu?.exam_number || '-',
@@ -1314,6 +1367,10 @@ export default function AdminDashboard({
   };
 
   const handlePrintRecapPDF = () => {
+    if (!isGradeClassSelected) {
+      showToast('Silakan pilih kelas terlebih dahulu sebelum mencetak PDF rekap nilai.', 'error');
+      return;
+    }
     if (filteredGradeSubmissions.length === 0) {
       showToast('Tidak ada data nilai pada filter yang dipilih untuk dicetak.', 'error');
       return;
@@ -1326,15 +1383,15 @@ export default function AdminDashboard({
     }
 
     const sorted = [...filteredGradeSubmissions].sort((a, b) => {
-      const stuA = users.find((u) => u.id === a.student_id);
-      const stuB = users.find((u) => u.id === b.student_id);
+      const stuA = users.find((u) => String(u.id) === String(a.student_id));
+      const stuB = users.find((u) => String(u.id) === String(b.student_id));
       return (stuA?.class_name || '').localeCompare(stuB?.class_name || '') || (stuA?.name || '').localeCompare(stuB?.name || '');
     });
 
     const rowsHtml = sorted
       .map((sub, idx) => {
-        const stu = users.find((u) => u.id === sub.student_id);
-        const ex = exams.find((e) => e.id === sub.exam_id);
+        const stu = users.find((u) => String(u.id) === String(sub.student_id));
+        const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
         return `
           <tr>
             <td style="text-align:center;">${idx + 1}</td>
@@ -1402,10 +1459,10 @@ export default function AdminDashboard({
   };
 
   const handlePrintStudentReportPDF = (studentId) => {
-    const stu = users.find((u) => u.id === studentId);
+    const stu = users.find((u) => String(u.id) === String(studentId));
     if (!stu) return;
 
-    const studentSubs = submissions.filter((s) => s.student_id === stu.id);
+    const studentSubs = submissions.filter((s) => String(s.student_id) === String(stu.id));
     if (studentSubs.length === 0) {
       showToast('Siswa ini belum memiliki riwayat ujian yang dikumpulkan.', 'error');
       return;
@@ -1423,7 +1480,7 @@ export default function AdminDashboard({
 
     const rowsHtml = studentSubs
       .map((sub, idx) => {
-        const ex = exams.find((e) => e.id === sub.exam_id);
+        const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
         return `
           <tr>
             <td style="text-align:center;">${idx + 1}</td>
@@ -2604,177 +2661,235 @@ export default function AdminDashboard({
         </div>
       )}
 
-      {/* TAB 4: IZIN ULANG UJIAN */}
+      {/* TAB 4: IZIN ULANG UJIAN (WAJIB PILIH KELAS TERLEBIH DAHULU) */}
       {tab === 'retakes' && (
         <div className="space-y-4">
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
             <div>
-              <label className="block text-[11px] font-bold text-slate-500 mb-1">Filter Mata Pelajaran Ujian</label>
-              <select
-                value={retakeSubjectFilter}
-                onChange={(e) => setRetakeSubjectFilter(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
-              >
-                <option value="ALL">Semua Mata Pelajaran ({submissions.length})</option>
-                {availableSubjects.map((subj) => (
-                  <option key={subj} value={subj}>
-                    {subj}
-                  </option>
-                ))}
-              </select>
+              <h2 className="font-bold text-slate-800 text-sm">Manajemen Izin Ulang & Reset Ujian Siswa</h2>
+              <p className="text-xs text-slate-500">
+                Pilih kelas siswa terlebih dahulu untuk menampilkan riwayat ujian dan mengaktifkan izin ujian ulang.
+              </p>
             </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-500 mb-1">Filter Kelas Siswa</label>
-              <select
-                value={retakeClassFilter}
-                onChange={(e) => setRetakeClassFilter(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
-              >
-                <option value="ALL">Semua Kelas</option>
-                {availableClasses.map((cls) => (
-                  <option key={cls} value={cls}>
-                    Kelas {cls}
-                  </option>
-                ))}
-              </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  1. Pilih Kelas Siswa (Wajib)
+                </label>
+                <select
+                  value={retakeClassFilter}
+                  onChange={(e) => {
+                    setRetakeClassFilter(e.target.value);
+                    setRetakeSubjectFilter('ALL');
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold outline-none transition ${
+                    !isRetakeClassSelected
+                      ? 'bg-amber-50/70 border-amber-400 ring-2 ring-amber-200 text-slate-800'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
+                >
+                  <option value="">-- Pilih Kelas Terlebih Dahulu --</option>
+                  {availableClasses.map((cls) => (
+                    <option key={cls} value={cls}>
+                      Kelas {cls}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  2. Filter Mata Pelajaran Ujian
+                </label>
+                <select
+                  disabled={!isRetakeClassSelected}
+                  value={retakeSubjectFilter}
+                  onChange={(e) => setRetakeSubjectFilter(e.target.value)}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold ${
+                    !isRetakeClassSelected
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
+                >
+                  {!isRetakeClassSelected ? (
+                    <option value="ALL">Pilih kelas terlebih dahulu...</option>
+                  ) : (
+                    <>
+                      <option value="ALL">Semua Mata Pelajaran (Kelas {retakeClassFilter})</option>
+                      {availableRetakeSubjects.map((subj) => (
+                        <option key={subj} value={subj}>
+                          {subj}
+                        </option>
+                      ))}
+                    </>
+                  )}
+                </select>
+              </div>
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
-                  <tr>
-                    <th className="px-4 py-3">Siswa & Kelas</th>
-                    <th className="px-4 py-3">Mata Pelajaran & Paket</th>
-                    <th className="px-4 py-3">Nilai</th>
-                    <th className="px-4 py-3">Status Ujian</th>
-                    <th className="px-4 py-3 text-right">Izin Ulang / Reset</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredRetakeSubmissions.map((sub) => {
-                    const stu = users.find((u) => u.id === sub.student_id);
-                    const ex = exams.find((e) => e.id === sub.exam_id);
-                    return (
-                      <tr key={sub.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3">
-                          <p className="font-bold text-slate-800">{stu?.name || '-'}</p>
-                          <p className="text-xs text-slate-500">
-                            {stu?.class_name || '-'} {stu?.exam_number ? `• No. ${stu.exam_number}` : ''}
-                          </p>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="text-[11px] font-bold text-indigo-600 uppercase block">{ex?.subject || '-'}</span>
-                          <span className="text-xs text-slate-700">{ex?.title || '-'}</span>
-                        </td>
-                        <td className="px-4 py-3 font-extrabold text-indigo-700">{sub.total_score}</td>
-                        <td className="px-4 py-3">
-                          {sub.status === 'terminated' ? (
-                            <span className="px-2 py-0.5 bg-rose-100 text-rose-700 rounded-full text-[11px] font-bold">
-                              Dihentikan ({sub.violations?.length || 3}x)
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-bold">
-                              Selesai
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={togglingRetakeId === sub.id}
-                              onClick={() => handleToggleRetake(sub)}
-                              className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
-                                sub.allow_retake
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-amber-100 hover:bg-amber-200 text-amber-900'
-                              }`}
-                            >
-                              {togglingRetakeId === sub.id ? (
-                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <RotateCcw className="w-3.5 h-3.5" />
-                              )}
-                              <span>
-                                {togglingRetakeId === sub.id
-                                  ? 'Memproses...'
-                                  : sub.allow_retake
-                                  ? 'Izin Aktif ✓'
-                                  : 'Izinkan Ulang'}
+          {!isRetakeClassSelected ? (
+            <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+                <RotateCcw className="w-6 h-6" />
+              </div>
+              <h3 className="font-bold text-slate-800 text-sm sm:text-base">
+                Silakan Pilih Kelas Terlebih Dahulu
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Klik dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> di atas untuk memuat daftar siswa yang sudah mengikuti ujian pada kelas tersebut.
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
+                    <tr>
+                      <th className="px-4 py-3">Siswa & Kelas</th>
+                      <th className="px-4 py-3">Mata Pelajaran & Paket</th>
+                      <th className="px-4 py-3">Nilai</th>
+                      <th className="px-4 py-3">Status Ujian</th>
+                      <th className="px-4 py-3 text-right">Izin Ulang / Reset</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredRetakeSubmissions.map((sub) => {
+                      const stu = users.find((u) => String(u.id) === String(sub.student_id));
+                      const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
+                      return (
+                        <tr key={sub.id} className="hover:bg-slate-50">
+                          <td className="px-4 py-3">
+                            <p className="font-bold text-slate-800">{stu?.name || '-'}</p>
+                            <p className="text-xs text-slate-500">
+                              {stu?.class_name || '-'} {stu?.exam_number ? `• No. ${stu.exam_number}` : ''}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="text-[11px] font-bold text-indigo-600 uppercase block">{ex?.subject || '-'}</span>
+                            <span className="text-xs text-slate-700">{ex?.title || '-'}</span>
+                          </td>
+                          <td className="px-4 py-3 font-extrabold text-indigo-700">{sub.total_score}</td>
+                          <td className="px-4 py-3">
+                            {sub.status === 'terminated' ? (
+                              <span className="px-2 py-0.5 bg-rose-100 text-rose-700 rounded-full text-[11px] font-bold">
+                                Dihentikan ({sub.violations?.length || 3}x)
                               </span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={deletingSubId === sub.id}
-                              onClick={() => handleDeleteSubmission(sub.id, stu?.name || 'Siswa')}
-                              className="p-1.5 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white rounded-lg"
-                              title="Hapus Riwayat Nilai"
-                            >
-                              {deletingSubId === sub.id ? (
-                                <RefreshCw className="w-4 h-4 animate-spin" />
-                              ) : (
-                                <Trash2 className="w-4 h-4" />
-                              )}
-                            </button>
-                          </div>
+                            ) : (
+                              <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-bold">
+                                Selesai
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={togglingRetakeId === sub.id}
+                                onClick={() => handleToggleRetake(sub)}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                                  sub.allow_retake
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-amber-100 hover:bg-amber-200 text-amber-900'
+                                }`}
+                              >
+                                {togglingRetakeId === sub.id ? (
+                                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {togglingRetakeId === sub.id
+                                    ? 'Memproses...'
+                                    : sub.allow_retake
+                                    ? 'Izin Aktif ✓'
+                                    : 'Izinkan Ulang'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingSubId === sub.id}
+                                onClick={() => handleDeleteSubmission(sub.id, stu?.name || 'Siswa')}
+                                className="p-1.5 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white rounded-lg"
+                                title="Hapus Riwayat Nilai"
+                              >
+                                {deletingSubId === sub.id ? (
+                                  <RefreshCw className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-4 h-4" />
+                                )}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {filteredRetakeSubmissions.length === 0 && (
+                      <tr>
+                        <td colSpan="5" className="text-center py-8 text-slate-400">
+                          Tidak ada data riwayat ujian pada kelas <b>{retakeClassFilter}</b>.
                         </td>
                       </tr>
-                    );
-                  })}
-                  {filteredRetakeSubmissions.length === 0 && (
-                    <tr>
-                      <td colSpan="5" className="text-center py-8 text-slate-400">
-                        Tidak ada data ujian pada filter mata pelajaran/kelas ini.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* TAB 5: LIHAT NILAI SELURUH MAPEL & PRINT PDF */}
+      {/* TAB 5: LIHAT NILAI SELURUH MAPEL & PRINT PDF (WAJIB PILIH KELAS TERLEBIH DAHULU) */}
       {tab === 'grades' && (
         <div className="space-y-4">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-bold text-slate-800 text-sm">Lihat Nilai Seluruh Mata Pelajaran</h2>
-                <p className="text-xs text-slate-500">Filter berdasarkan kelas, mata pelajaran, atau judul paket ujian.</p>
+                <p className="text-xs text-slate-500">
+                  Pilih kelas terlebih dahulu untuk menampilkan daftar nilai dan mengekspor ke PDF / Excel.
+                </p>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={handlePrintRecapPDF}
-                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>Cetak PDF Rekap</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={exportAllGradesToExcel}
-                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5"
-                >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  <span>Download Excel ({filteredGradeSubmissions.length})</span>
-                </button>
-              </div>
+              {isGradeClassSelected && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePrintRecapPDF}
+                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>Cetak PDF Rekap</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={exportAllGradesToExcel}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5"
+                  >
+                    <FileSpreadsheet className="w-4 h-4" />
+                    <span>Download Excel ({filteredGradeSubmissions.length})</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Filter Kelas</label>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  1. Pilih Kelas Tujuan (Wajib)
+                </label>
                 <select
                   value={gradeClassFilter}
-                  onChange={(e) => setGradeClassFilter(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
+                  onChange={(e) => {
+                    setGradeClassFilter(e.target.value);
+                    setGradeSubjectFilter('ALL');
+                    setGradeExamFilter('ALL');
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold outline-none transition ${
+                    !isGradeClassSelected
+                      ? 'bg-amber-50/70 border-amber-400 ring-2 ring-amber-200 text-slate-800'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
                 >
-                  <option value="ALL">Semua Kelas</option>
+                  <option value="">-- Pilih Kelas Terlebih Dahulu --</option>
                   {availableClasses.map((cls) => (
                     <option key={cls} value={cls}>
                       Kelas {cls}
@@ -2784,34 +2899,63 @@ export default function AdminDashboard({
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Filter Mata Pelajaran</label>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  2. Filter Mata Pelajaran
+                </label>
                 <select
+                  disabled={!isGradeClassSelected}
                   value={gradeSubjectFilter}
-                  onChange={(e) => setGradeSubjectFilter(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
+                  onChange={(e) => {
+                    setGradeSubjectFilter(e.target.value);
+                    setGradeExamFilter('ALL');
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold ${
+                    !isGradeClassSelected
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
                 >
-                  <option value="ALL">Semua Mata Pelajaran</option>
-                  {availableSubjects.map((subj) => (
-                    <option key={subj} value={subj}>
-                      {subj}
-                    </option>
-                  ))}
+                  {!isGradeClassSelected ? (
+                    <option value="ALL">Pilih kelas terlebih dahulu...</option>
+                  ) : (
+                    <>
+                      <option value="ALL">Semua Mata Pelajaran (Kelas {gradeClassFilter})</option>
+                      {availableGradeClassSubjects.map((subj) => (
+                        <option key={subj} value={subj}>
+                          {subj}
+                        </option>
+                      ))}
+                    </>
+                  )}
                 </select>
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Filter Paket Ujian</label>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  3. Filter Paket Ujian
+                </label>
                 <select
+                  disabled={!isGradeClassSelected}
                   value={gradeExamFilter}
                   onChange={(e) => setGradeExamFilter(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold ${
+                    !isGradeClassSelected
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
                 >
-                  <option value="ALL">Semua Paket Ujian</option>
-                  {exams.map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.title} ({ex.target_class})
-                    </option>
-                  ))}
+                  {!isGradeClassSelected ? (
+                    <option value="ALL">Pilih kelas terlebih dahulu...</option>
+                  ) : (
+                    <>
+                      <option value="ALL">Semua Paket Ujian</option>
+                      {availableGradeClassExams.map((ex) => (
+                        <option key={ex.id} value={ex.id}>
+                          {ex.title} ({ex.target_class})
+                        </option>
+                      ))}
+                    </>
+                  )}
                 </select>
               </div>
             </div>
@@ -2870,74 +3014,88 @@ export default function AdminDashboard({
             </div>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
-                  <tr>
-                    <th className="px-4 py-3">Siswa & No. Peserta</th>
-                    <th className="px-4 py-3">Kelas</th>
-                    <th className="px-4 py-3">Mata Pelajaran & Ujian</th>
-                    <th className="px-4 py-3">Skor Auto / Esai</th>
-                    <th className="px-4 py-3">Nilai Akhir</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3 text-right">PDF</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredGradeSubmissions.map((sub) => {
-                    const stu = users.find((u) => u.id === sub.student_id);
-                    const ex = exams.find((e) => e.id === sub.exam_id);
-                    return (
-                      <tr key={sub.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3.5">
-                          <p className="font-bold text-slate-800">{stu?.name || '-'}</p>
-                          <p className="text-[11px] text-slate-500">No. Peserta: {stu?.exam_number || stu?.username || '-'}</p>
-                        </td>
-                        <td className="px-4 py-3.5 text-xs font-bold text-slate-700">{stu?.class_name || '-'}</td>
-                        <td className="px-4 py-3.5">
-                          <span className="text-[11px] font-bold text-indigo-600 uppercase block">{ex?.subject}</span>
-                          <span className="text-slate-700 text-xs">{ex?.title}</span>
-                        </td>
-                        <td className="px-4 py-3.5 text-xs">
-                          Auto: <b>{sub.pg_score}</b> | Esai: <b>{sub.essay_score}</b>
-                        </td>
-                        <td className="px-4 py-3.5 font-extrabold text-indigo-700 text-base">{sub.total_score}</td>
-                        <td className="px-4 py-3.5">
-                          {sub.is_essay_graded ? (
-                            <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-bold">
-                              Final
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full text-[11px] font-bold">
-                              Sementara
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handlePrintStudentReportPDF(sub.student_id)}
-                            className="p-1.5 bg-slate-100 hover:bg-indigo-100 text-slate-700 hover:text-indigo-700 rounded-lg"
-                            title="Cetak PDF Rapor Siswa"
-                          >
-                            <Printer className="w-4 h-4" />
-                          </button>
+          {!isGradeClassSelected ? (
+            <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+                <Award className="w-6 h-6" />
+              </div>
+              <h3 className="font-bold text-slate-800 text-sm sm:text-base">
+                Silakan Pilih Kelas Terlebih Dahulu
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Klik dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> pada bagian filter di atas untuk menampilkan rekap nilai siswa kelas tersebut.
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
+                    <tr>
+                      <th className="px-4 py-3">Siswa & No. Peserta</th>
+                      <th className="px-4 py-3">Kelas</th>
+                      <th className="px-4 py-3">Mata Pelajaran & Ujian</th>
+                      <th className="px-4 py-3">Skor Auto / Esai</th>
+                      <th className="px-4 py-3">Nilai Akhir</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">PDF</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredGradeSubmissions.map((sub) => {
+                      const stu = users.find((u) => String(u.id) === String(sub.student_id));
+                      const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
+                      return (
+                        <tr key={sub.id} className="hover:bg-slate-50">
+                          <td className="px-4 py-3.5">
+                            <p className="font-bold text-slate-800">{stu?.name || '-'}</p>
+                            <p className="text-[11px] text-slate-500">No. Peserta: {stu?.exam_number || stu?.username || '-'}</p>
+                          </td>
+                          <td className="px-4 py-3.5 text-xs font-bold text-slate-700">{stu?.class_name || '-'}</td>
+                          <td className="px-4 py-3.5">
+                            <span className="text-[11px] font-bold text-indigo-600 uppercase block">{ex?.subject}</span>
+                            <span className="text-slate-700 text-xs">{ex?.title}</span>
+                          </td>
+                          <td className="px-4 py-3.5 text-xs">
+                            Auto: <b>{sub.pg_score}</b> | Esai: <b>{sub.essay_score}</b>
+                          </td>
+                          <td className="px-4 py-3.5 font-extrabold text-indigo-700 text-base">{sub.total_score}</td>
+                          <td className="px-4 py-3.5">
+                            {sub.is_essay_graded ? (
+                              <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-bold">
+                                Final
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full text-[11px] font-bold">
+                                Sementara
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handlePrintStudentReportPDF(sub.student_id)}
+                              className="p-1.5 bg-slate-100 hover:bg-indigo-100 text-slate-700 hover:text-indigo-700 rounded-lg"
+                              title="Cetak PDF Rapor Siswa"
+                            >
+                              <Printer className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {filteredGradeSubmissions.length === 0 && (
+                      <tr>
+                        <td colSpan="7" className="text-center py-8 text-slate-400">
+                          Tidak ada data nilai ujian pada kelas <b>{gradeClassFilter}</b> dengan filter yang dipilih.
                         </td>
                       </tr>
-                    );
-                  })}
-                  {filteredGradeSubmissions.length === 0 && (
-                    <tr>
-                      <td colSpan="7" className="text-center py-8 text-slate-400">
-                        Tidak ada data nilai ujian pada filter yang dipilih.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -2945,8 +3103,10 @@ export default function AdminDashboard({
       {tab === 'live' && (
         <LiveMonitoringPanel
           exams={exams}
+          schedules={schedules}
           users={users}
           submissions={submissions}
+          currentUser={currentUser}
           refreshData={refreshData}
           showToast={showToast}
         />
