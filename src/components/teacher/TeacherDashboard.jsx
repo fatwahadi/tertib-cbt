@@ -621,8 +621,8 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     0
   );
 
-  const openEssayGradingModal = async (sub) => {
-    let examObj = exams.find((e) => e.id === sub.exam_id);
+const openEssayGradingModal = async (sub, preloadedExam = null) => {
+    let examObj = preloadedExam || exams.find((e) => e.id === sub.exam_id);
     if (examObj && !Array.isArray(examObj.questions)) {
       const { data, error } = await supabase.from('exams').select('*').eq('id', examObj.id).single();
       if (error || !data) {
@@ -631,6 +631,38 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
       }
       examObj = data;
     }
+
+    const normalizedExam = examObj
+      ? { ...examObj, questions: normalizeQuestionsScale100(examObj.questions || []) }
+      : null;
+
+    const initialScores = {
+      _manual_essay: sub.essay_detail?._manual_essay ?? sub.essay_score ?? 0,
+    };
+    normalizedExam?.questions?.forEach((q) => {
+      if (q.type === 'ESAI') {
+        initialScores[q.id] = sub.essay_detail?.[q.id] ?? 0;
+      }
+    });
+    setEssayScoresInput(initialScores);
+    setGradingSubmission({ sub, exam: normalizedExam });
+  };
+
+    const normalizedExam = examObj
+      ? { ...examObj, questions: normalizeQuestionsScale100(examObj.questions || []) }
+      : null;
+
+    const initialScores = {
+      _manual_essay: sub.essay_detail?._manual_essay ?? sub.essay_score ?? 0,
+    };
+    normalizedExam?.questions?.forEach((q) => {
+      if (q.type === 'ESAI') {
+        initialScores[q.id] = sub.essay_detail?.[q.id] ?? 0;
+      }
+    });
+    setEssayScoresInput(initialScores);
+    setGradingSubmission({ sub, exam: normalizedExam });
+  };
 
     const normalizedExam = examObj
       ? { ...examObj, questions: normalizeQuestionsScale100(examObj.questions || []) }
