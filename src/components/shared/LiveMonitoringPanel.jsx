@@ -26,10 +26,14 @@ export default function LiveMonitoringPanel({
 
   const activeExam = exams.find((e) => String(e.id) === String(selectedExamId));
 
-  const fetchSessions = useCallback(async () => {
-    if (!selectedExamId) return;
+const fetchSessions = useCallback(async () => {
+    if (!selectedExamId || selectedExamId === '__NONE__') {
+      setSessions([]);
+      return;
+    }
     setLoadingSessions(true);
     try {
+      // ... kode selanjutnya tetap sama persis
       const { data, error } = await supabase
         .from('exam_sessions')
         .select(
