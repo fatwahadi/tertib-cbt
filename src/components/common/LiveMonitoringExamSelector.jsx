@@ -1,15 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Search, Filter, Calendar, UserCheck, BookOpen, ChevronDown, Check, X } from 'lucide-react';
 
-/**
- * Komponen pemilih paket ujian yang ramah pengguna untuk Live Monitoring.
- * Fitur:
- * 1. Mode Pengawas: Guru bisa memantau ujian jadwal hari ini (atau filter hanya soal miliknya sendiri).
- * 2. Kunci Keamanan Non-Admin: Tombol "Tampilkan Semua Jadwal" hanya tersedia untuk role Admin.
- *    Untuk Guru/Pengawas, daftar otomatis terkunci pada jadwal hari ini saja.
- * 3. Filter Tingkat/Kelas (7A, 8A, 9A, dll) + Kotak Pencarian Mapel / Judul / Nama Guru.
- * 4. Sinkronisasi otomatis: saat filter kelas/mode diganti, ujian aktif otomatis menyesuaikan.
- */
 export default function LiveMonitoringExamSelector({
   exams = [],
   schedules = [],
@@ -28,12 +19,11 @@ export default function LiveMonitoringExamSelector({
 
   const dropdownRef = useRef(null);
 
-  // Pastikan non-admin selalu terkunci pada jadwal hari ini saja
   useEffect(() => {
-    if (!isAdmin) {
+    if (!isAdmin && !onlyToday) {
       setOnlyToday(true);
     }
-  }, [isAdmin]);
+  }, [isAdmin, onlyToday]);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -107,11 +97,11 @@ export default function LiveMonitoringExamSelector({
     return ids;
   }, [schedules, exams, todayStr]);
 
-  // Ekstrak daftar tingkat/kelas unik dari paket ujian yang relevan
   const availableClasses = useMemo(() => {
     const set = new Set();
+    const enforceToday = !isAdmin || onlyToday;
     (exams || []).forEach((ex) => {
-      if ((!isAdmin || onlyToday) && !todayExamIds.has(String(ex.id))) return;
+      if (enforceToday && !todayExamIds.has(String(ex.id))) return;
       const raw = String(ex.target_class || '').trim().toUpperCase();
       if (!raw) return;
       raw.split(/[,;/]+/).forEach((part) => {
@@ -122,7 +112,6 @@ export default function LiveMonitoringExamSelector({
     return Array.from(set).sort();
   }, [exams, isAdmin, onlyToday, todayExamIds]);
 
-  // Saring daftar paket ujian berdasarkan filter bertingkat & pencarian
   const filteredExams = useMemo(() => {
     const kw = searchQuery.trim().toLowerCase();
     const enforceToday = !isAdmin || onlyToday;
@@ -163,20 +152,22 @@ export default function LiveMonitoringExamSelector({
     });
   }, [exams, scopeFilter, currentUser, isAdmin, onlyToday, todayExamIds, classFilter, searchQuery, teacherNameMap]);
 
-  // Sinkronisasi otomatis: jika ujian aktif saat ini tidak termasuk dalam hasil filter baru,
-  // langsung pindahkan ke ujian pertama yang sesuai dengan filter (atau kosongkan jika tidak ada).
+  // Sinkronisasi aman anti-loop: hanya ganti pilihan jika ada item valid di filteredExams
   useEffect(() => {
     if (!onSelectExam) return;
+    if (filteredExams.length === 0) {
+      if (selectedExamId !== '__NONE__') {
+        onSelectExam('__NONE__');
+      }
+      return;
+    }
+
     const isCurrentStillValid = filteredExams.some(
       (ex) => String(ex.id) === String(selectedExamId)
     );
 
     if (!isCurrentStillValid) {
-      if (filteredExams.length > 0) {
-        onSelectExam(filteredExams[0].id);
-      } else if (selectedExamId) {
-        onSelectExam('');
-      }
+      onSelectExam(filteredExams[0].id);
     }
   }, [filteredExams, selectedExamId, onSelectExam]);
 
@@ -241,7 +232,6 @@ export default function LiveMonitoringExamSelector({
 
       {/* Baris 2: Filter Bertingkat (Kelas + Searchable Dropdown Mapel) */}
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-        {/* Filter Kelas / Rombel */}
         <div className="sm:col-span-4 relative">
           <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5">
             <Filter className="w-4 h-4 text-slate-400 shrink-0" />
@@ -263,7 +253,6 @@ export default function LiveMonitoringExamSelector({
           </div>
         </div>
 
-        {/* Searchable Dropdown Paket Ujian / Mapel */}
         <div className="sm:col-span-8 relative" ref={dropdownRef}>
           <button
             type="button"
@@ -303,7 +292,6 @@ export default function LiveMonitoringExamSelector({
 
           {dropdownOpen && (
             <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-xl z-40 overflow-hidden">
-              {/* Kotak Ketik Pencarian Cepat */}
               <div className="p-2.5 border-b border-slate-100 bg-slate-50 flex items-center gap-2">
                 <Search className="w-4 h-4 text-slate-400 shrink-0" />
                 <input
@@ -325,11 +313,10 @@ export default function LiveMonitoringExamSelector({
                 )}
               </div>
 
-              {/* Daftar Hasil Tersaring */}
               <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
                 {filteredExams.length === 0 ? (
                   <div className="p-4 text-center text-xs text-slate-500">
-                    Tidak ada paket ujian terjadwal hari ini yang cocok dengan filter ini.
+                    Tidak ada paket ujian yang cocok dengan filter ini.
                   </div>
                 ) : (
                   filteredExams.map((ex) => {
