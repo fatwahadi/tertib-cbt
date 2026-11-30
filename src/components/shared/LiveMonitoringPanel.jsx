@@ -400,15 +400,15 @@ export default function LiveMonitoringPanel({
 
         {activeExam && (
           <>
-            {/* 5 Kartu Status Peserta (Bisa Diklik sebagai Filter Cepat) */}
+           {/* 5 Kartu Status Peserta (Tema Pastel Lembut) */}
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
               <button
                 type="button"
                 onClick={() => setStatusFilter('ALL')}
                 className={`p-3 rounded-xl border text-left transition ${
                   statusFilter === 'ALL'
-                    ? 'bg-slate-800 text-white border-slate-800 shadow-xs'
-                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                    ? 'bg-sky-100 text-sky-950 border-sky-400 ring-2 ring-sky-200 shadow-xs'
+                    : 'bg-sky-50/60 hover:bg-sky-100/70 border-sky-200/80 text-sky-900'
                 }`}
               >
                 <span className="text-[11px] font-bold opacity-80 block">👥 Total Peserta</span>
@@ -420,8 +420,8 @@ export default function LiveMonitoringPanel({
                 onClick={() => setStatusFilter('WORKING')}
                 className={`p-3 rounded-xl border text-left transition ${
                   statusFilter === 'WORKING'
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                    : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-900'
+                    ? 'bg-emerald-100 text-emerald-950 border-emerald-400 ring-2 ring-emerald-200 shadow-xs'
+                    : 'bg-emerald-50/70 hover:bg-emerald-100/70 border-emerald-200/80 text-emerald-900'
                 }`}
               >
                 <span className="text-[11px] font-bold opacity-85 block">🟢 Sedang Aktif</span>
@@ -433,8 +433,8 @@ export default function LiveMonitoringPanel({
                 onClick={() => setStatusFilter('ISSUE')}
                 className={`p-3 rounded-xl border text-left transition ${
                   statusFilter === 'ISSUE'
-                    ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
-                    : 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-900'
+                    ? 'bg-rose-100 text-rose-950 border-rose-400 ring-2 ring-rose-200 shadow-xs'
+                    : 'bg-rose-50/70 hover:bg-rose-100/70 border-rose-200/80 text-rose-900'
                 }`}
               >
                 <span className="text-[11px] font-bold opacity-85 block">⛔ Dihentikan / Putus</span>
@@ -448,17 +448,17 @@ export default function LiveMonitoringPanel({
                 onClick={() => setStatusFilter('FINISHED')}
                 className={`p-3 rounded-xl border text-left transition ${
                   statusFilter === 'FINISHED'
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                    : 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-900'
+                    ? 'bg-violet-100 text-violet-950 border-violet-400 ring-2 ring-violet-200 shadow-xs'
+                    : 'bg-violet-50/70 hover:bg-violet-100/70 border-violet-200/80 text-violet-900'
                 }`}
               >
                 <span className="text-[11px] font-bold opacity-85 block">✅ Sudah Selesai</span>
                 <span className="text-lg font-extrabold">{submittedCount} Siswa</span>
               </button>
 
-              <div className="p-3 rounded-xl bg-slate-100 border border-slate-200">
-                <span className="text-[11px] font-bold text-slate-600 block">⚪ Belum Masuk</span>
-                <span className="text-lg font-extrabold text-slate-800">{notStartedCount} Siswa</span>
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/80 text-amber-900">
+                <span className="text-[11px] font-bold opacity-80 block">⚪ Belum Masuk</span>
+                <span className="text-lg font-extrabold">{notStartedCount} Siswa</span>
               </div>
             </div>
 
