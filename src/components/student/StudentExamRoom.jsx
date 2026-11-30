@@ -4,7 +4,7 @@ import {
   Maximize, Clock, CheckSquare, AlertTriangle
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { calculateAutoQuestionScore } from '../../utils/examHelpers';
+import { calculateAutoQuestionScore, getPGCorrectAnswers } from '../../utils/examHelpers';
 import StudentQuestionAudioPlayer from '../common/StudentQuestionAudioPlayer';
 import LineMatchingCanvas from './LineMatchingCanvas';
 import MathText from '../common/MathText';
@@ -58,6 +58,9 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
       return (exam.questions || []).filter((q) => {
         const ans = ansObj[q.id];
         if (!ans) return false;
+        if (q.type === 'PG' && Array.isArray(ans)) {
+          return ans.length > 0;
+        }
         if (q.type === 'MENJODOHKAN' || (q.type === 'BS' && typeof ans === 'object')) {
           return Object.values(ans).some((v) => Boolean(v));
         }
@@ -240,6 +243,31 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
       hasUnsyncedChangesRef.current = false;
       syncAutoSave(newAnswersObj, timeLeftRef.current);
     }, 4500);
+  };
+
+  // Handler klik opsi PG (tunggal untuk 1 kunci, multi-toggle untuk >1 kunci)
+  const handleSelectPGOption = (q, opt) => {
+    const isMultiKey = getPGCorrectAnswers(q).length > 1;
+    if (!isMultiKey) {
+      handleAnswerChange({ ...answers, [q.id]: opt });
+      return;
+    }
+
+    const rawCur = answers[q.id];
+    const curArr = Array.isArray(rawCur)
+      ? [...rawCur]
+      : rawCur
+      ? [rawCur]
+      : [];
+
+    const nextArr = curArr.includes(opt)
+      ? curArr.filter((item) => item !== opt)
+      : [...curArr, opt].sort();
+
+    handleAnswerChange({
+      ...answers,
+      [q.id]: nextArr.length > 0 ? nextArr : null,
+    });
   };
 
   const retrySubmitPayload = async (payloadToSend) => {
@@ -448,6 +476,9 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
   const isQuestionAnswered = (q) => {
     const ans = answers[q.id];
     if (!ans) return false;
+    if (q.type === 'PG' && Array.isArray(ans)) {
+      return ans.length > 0;
+    }
     if (q.type === 'MENJODOHKAN' && Array.isArray(q.pairs)) {
       return q.pairs.every((_, idx) => Boolean(ans[idx]));
     }
@@ -565,6 +596,7 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
   }
   const currentQuestion = questionList[currentIndex] || questionList[0];
   const answeredCount = exam.questions.filter((q) => isQuestionAnswered(q)).length;
+  const isCurrentPGMulti = currentQuestion.type === 'PG' && getPGCorrectAnswers(currentQuestion).length > 1;
 
   let bsGroupStart = currentIndex;
   let bsGroupEnd = currentIndex;
@@ -671,7 +703,9 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
             </span>
             <span className="text-xs font-semibold text-slate-400">
               {currentQuestion.type === 'PG'
-                ? 'Pilihan Ganda'
+                ? isCurrentPGMulti
+                  ? 'Pilihan Ganda (Bisa Lebih dari 1 Jawaban)'
+                  : 'Pilihan Ganda'
                 : currentQuestion.type === 'BS'
                 ? 'Tabel Benar / Salah'
                 : currentQuestion.type === 'MENJODOHKAN'
@@ -707,9 +741,17 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
               <div className="text-base sm:text-lg font-medium text-slate-800 leading-relaxed">
                 <MathText text={currentQuestion.question} />
               </div>
+
+              {isCurrentPGMulti && (
+                <div className="px-3.5 py-2 bg-indigo-50 border border-indigo-200 rounded-xl text-xs font-semibold text-indigo-900">
+                  ℹ️ Soal ini memiliki lebih dari satu pilihan benar. Anda dapat memilih <b>satu atau lebih</b> jawaban yang tepat.
+                </div>
+              )}
+
               <div className="space-y-2.5 pt-2">
                 {['A', 'B', 'C', 'D'].map((opt) => {
-                  const selected = answers[currentQuestion.id] === opt;
+                  const curAns = answers[currentQuestion.id];
+                  const selected = Array.isArray(curAns) ? curAns.includes(opt) : curAns === opt;
                   const optText = currentQuestion.options?.[opt];
                   const optImg = currentQuestion.optionImages?.[opt];
 
@@ -717,7 +759,7 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
                     <button
                       key={opt}
                       type="button"
-                      onClick={() => handleAnswerChange({ ...answers, [currentQuestion.id]: opt })}
+                      onClick={() => handleSelectPGOption(currentQuestion, opt)}
                       className={`w-full text-left p-3.5 sm:p-4 rounded-2xl border-2 transition flex items-start gap-3 ${
                         selected
                           ? 'border-indigo-600 bg-indigo-50/70 text-indigo-950'
@@ -729,7 +771,7 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
                           selected ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
                         }`}
                       >
-                        {opt}
+                        {isCurrentPGMulti && selected ? '✓' : opt}
                       </span>
                       <div className="flex-1 space-y-2 pt-0.5">
                         {optText && (
