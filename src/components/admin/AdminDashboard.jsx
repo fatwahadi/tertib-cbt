@@ -81,7 +81,6 @@ export default function AdminDashboard({
   const [newMasterClass, setNewMasterClass] = useState('');
   const [newMasterRoom, setNewMasterRoom] = useState('');
 
-  // Sinkronisasi awal Master Kelas dari daftar akun siswa jika belum pernah diatur
   useEffect(() => {
     if (masterClassRooms.length === 0 && availableClasses.length > 0) {
       const initial = availableClasses.map((cls, idx) => ({
@@ -142,7 +141,6 @@ export default function AdminDashboard({
   const [deletingScheduleId, setDeletingScheduleId] = useState(null);
   const [scheduleViewDateFilter, setScheduleViewDateFilter] = useState('');
 
-  // Perbarui template form jadwal baru otomatis ketika Master berubah (selama tidak sedang mode edit)
   useEffect(() => {
     if (!editingScheduleId) {
       setSessionGroups(buildGroupsFromMaster(masterSessionTemplates, masterClassRooms));
@@ -166,9 +164,6 @@ export default function AdminDashboard({
   // State Lihat Nilai Seluruh Mapel (WAJIB pilih kelas terlebih dahulu: '')
   const [gradeClassFilter, setGradeClassFilter] = useState('');
   const [gradeSubjectFilter, setGradeSubjectFilter] = useState('ALL');
-  const [gradeExamFilter, setGradeExamFilter] = useState('ALL');
-  const [reportClassFilter, setReportClassFilter] = useState('');
-  const [reportStudentId, setReportStudentId] = useState('');
 
   const logoUrl = `${window.location.origin}/logo.png`;
 
@@ -1338,17 +1333,6 @@ export default function AdminDashboard({
       ].sort()
     : [];
 
-  const availableGradeClassExams = isGradeClassSelected
-    ? exams.filter((ex) => {
-        const target = String(ex.target_class || '').toUpperCase();
-        const tokens = target.split(/[,;/\s]+/).filter(Boolean);
-        const matchesClass = target === gradeClassFilter || tokens.includes(gradeClassFilter);
-        if (!matchesClass) return false;
-        if (gradeSubjectFilter !== 'ALL' && ex.subject !== gradeSubjectFilter) return false;
-        return true;
-      })
-    : [];
-
   const filteredGradeSubmissions = isGradeClassSelected
     ? submissions.filter((sub) => {
         const stu = users.find((u) => String(u.id) === String(sub.student_id));
@@ -1356,7 +1340,6 @@ export default function AdminDashboard({
         const stuCls = String(stu?.class_name || '').trim().toUpperCase();
         if (stuCls !== gradeClassFilter) return false;
         if (gradeSubjectFilter !== 'ALL' && ex?.subject !== gradeSubjectFilter) return false;
-        if (gradeExamFilter !== 'ALL' && String(sub.exam_id) !== String(gradeExamFilter)) return false;
         return true;
       })
     : [];
@@ -1486,100 +1469,6 @@ export default function AdminDashboard({
         <div class="footer">
           <div class="sign">
             <p>Panitia Ujian Madrasah,</p>
-            <br/><br/><br/>
-            <p><strong><u>Administrator Ujian</u></strong></p>
-          </div>
-        </div>
-        ${autoPrintScript}
-      </body>
-      </html>
-    `);
-    printWindow.document.close();
-  };
-
-  const handlePrintStudentReportPDF = (studentId) => {
-    const stu = users.find((u) => String(u.id) === String(studentId));
-    if (!stu) return;
-
-    const studentSubs = submissions.filter((s) => String(s.student_id) === String(stu.id));
-    if (studentSubs.length === 0) {
-      showToast('Siswa ini belum memiliki riwayat ujian yang dikumpulkan.', 'error');
-      return;
-    }
-
-    const printWindow = window.open('', '_blank', 'width=900,height=700');
-    if (!printWindow) {
-      showToast('Pop-up diblokir browser.', 'error');
-      return;
-    }
-
-    const avgScore = Math.round(
-      studentSubs.reduce((acc, cur) => acc + (Number(cur.total_score) || 0), 0) / studentSubs.length
-    );
-
-    const rowsHtml = studentSubs
-      .map((sub, idx) => {
-        const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
-        return `
-          <tr>
-            <td style="text-align:center;">${idx + 1}</td>
-            <td>${ex?.subject || '-'}</td>
-            <td>${ex?.title || '-'}</td>
-            <td style="text-align:center;">${sub.pg_score}</td>
-            <td style="text-align:center;">${sub.essay_score}</td>
-            <td style="text-align:center; font-weight:bold;">${sub.total_score}</td>
-            <td style="text-align:center;">${sub.is_essay_graded ? 'Final' : 'Sementara'}</td>
-          </tr>
-        `;
-      })
-      .join('');
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Rapor Nilai Ujian - ${stu.name}</title>
-        <style>
-          body { font-family: Arial, Helvetica, sans-serif; padding: 28px; color: #1e293b; }
-          ${sharedKopStyles}
-          .meta { width: 100%; margin-bottom: 18px; font-size: 13px; }
-          table.grades { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 20px; }
-          table.grades th, table.grades td { border: 1px solid #94a3b8; padding: 8px; }
-          table.grades th { background: #f1f5f9; }
-          .footer { display: flex; justify-content: flex-end; font-size: 12px; margin-top: 30px; }
-          .sign { text-align: center; width: 220px; }
-        </style>
-      </head>
-      <body>
-        ${buildPdfHeaderHtml('Laporan Hasil Evaluasi / Ujian Online Siswa')}
-        <table class="meta">
-          <tr>
-            <td><strong>Nama Siswa</strong>: ${stu.name}</td>
-            <td><strong>Kelas</strong>: ${stu.class_name || '-'}</td>
-          </tr>
-          <tr>
-            <td><strong>No. Peserta / NISN</strong>: ${stu.exam_number || stu.username}</td>
-            <td><strong>Tanggal Cetak</strong>: ${new Date().toLocaleDateString('id-ID', { dateStyle: 'long' })}</td>
-          </tr>
-        </table>
-        <table class="grades">
-          <thead>
-            <tr>
-              <th>No</th>
-              <th>Mata Pelajaran</th>
-              <th>Judul Ujian</th>
-              <th>Skor Auto</th>
-              <th>Skor Esai</th>
-              <th>Nilai Akhir</th>
-              <th>Keterangan</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-        <p style="text-align:right; font-size:14px;">Rata-Rata Nilai: <strong>${avgScore}</strong></p>
-        <div class="footer">
-          <div class="sign">
-            <p>Mengetahui,<br/>Panitia Ujian Madrasah</p>
             <br/><br/><br/>
             <p><strong><u>Administrator Ujian</u></strong></p>
           </div>
@@ -3052,7 +2941,6 @@ export default function AdminDashboard({
                   onChange={(e) => {
                     setGradeClassFilter(e.target.value);
                     setGradeSubjectFilter('ALL');
-                    setGradeExamFilter('ALL');
                   }}
                   className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold outline-none transition ${
                     !isGradeClassSelected
@@ -3076,10 +2964,7 @@ export default function AdminDashboard({
                 <select
                   disabled={!isGradeClassSelected}
                   value={gradeSubjectFilter}
-                  onChange={(e) => {
-                    setGradeSubjectFilter(e.target.value);
-                    setGradeExamFilter('ALL');
-                  }}
+                  onChange={(e) => setGradeSubjectFilter(e.target.value)}
                   className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold ${
                     !isGradeClassSelected
                       ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
@@ -3100,12 +2985,8 @@ export default function AdminDashboard({
                   )}
                 </select>
               </div>
-
-            
             </div>
           </div>
-
-        
 
           {!isGradeClassSelected ? (
             <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
@@ -3131,7 +3012,6 @@ export default function AdminDashboard({
                       <th className="px-4 py-3">Skor Auto / Esai</th>
                       <th className="px-4 py-3">Nilai Akhir</th>
                       <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3 text-right">PDF</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -3164,22 +3044,12 @@ export default function AdminDashboard({
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handlePrintStudentReportPDF(sub.student_id)}
-                              className="p-1.5 bg-slate-100 hover:bg-indigo-100 text-slate-700 hover:text-indigo-700 rounded-lg"
-                              title="Cetak PDF Rapor Siswa"
-                            >
-                              <Printer className="w-4 h-4" />
-                            </button>
-                          </td>
                         </tr>
                       );
                     })}
                     {filteredGradeSubmissions.length === 0 && (
                       <tr>
-                        <td colSpan="7" className="text-center py-8 text-slate-400">
+                        <td colSpan="6" className="text-center py-8 text-slate-400">
                           Tidak ada data nilai ujian pada kelas <b>{gradeClassFilter}</b> dengan filter yang dipilih.
                         </td>
                       </tr>
