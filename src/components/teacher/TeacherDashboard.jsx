@@ -7,7 +7,7 @@ import {
   Calculator, AlertCircle
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { generateToken, calculateAutoQuestionScore } from '../../utils/examHelpers';
+import { generateToken, calculateAutoQuestionScore, getPGCorrectAnswers } from '../../utils/examHelpers';
 import { compressQuestionImage, readQuestionAudioFile } from '../../utils/mediaUpload';
 import TabButton from '../common/TabButton';
 import MathText from '../common/MathText';
@@ -221,6 +221,29 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     });
   };
 
+  // Toggle kunci jawaban PG (mendukung 1 kunci maupun >1 kunci benar)
+  const togglePGCorrectAnswer = (qId, optKey) => {
+    setQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== qId) return q;
+        const currentKeys = getPGCorrectAnswers(q);
+        let nextKeys;
+        if (currentKeys.includes(optKey)) {
+          // Sisakan minimal 1 kunci benar agar tidak kosong
+          if (currentKeys.length <= 1) return q;
+          nextKeys = currentKeys.filter((k) => k !== optKey);
+        } else {
+          nextKeys = [...currentKeys, optKey].sort();
+        }
+        // Simpan sebagai string jika 1 kunci (kompatibel penuh), atau array jika >1 kunci
+        return {
+          ...q,
+          correctAnswer: nextKeys.length === 1 ? nextKeys[0] : nextKeys,
+        };
+      })
+    );
+  };
+
   const updateOption = (id, optKey, value) => {
     setQuestions((prev) =>
       prev.map((q) => (q.id === id ? { ...q, options: { ...q.options, [optKey]: value } } : q))
@@ -341,7 +364,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     const sampleRows = [
       {
         tipe_soal: 'PG',
-        pertanyaan: 'Hasil dari $\\frac{1}{2} + \\frac{1}{4}$ adalah...',
+        pertanyaan: 'Hasil dari $\\frac{1}{2} + \\frac{1}{4}$ adalah... (Bisa isi 1 kunci B atau lebih dari 1 seperti B,C)',
         opsi_a: '$\\frac{2}{6}$',
         opsi_b: '$\\frac{3}{4}$',
         opsi_c: '$\\frac{1}{3}$',
@@ -406,6 +429,14 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
             const type = ['PG', 'BS', 'MENJODOHKAN', 'ESAI'].includes(rawType) ? rawType : 'PG';
             const rawKey = String(row.kunci_jawaban || '').trim().toUpperCase();
 
+            // Parse kunci PG (mendukung 'A' maupun 'A,C' atau 'AC')
+            let pgParsedKey = 'A';
+            if (type === 'PG') {
+              const extractedKeys = [...new Set(rawKey.replace(/[^A-D]/g, '').split(''))].sort();
+              if (extractedKeys.length > 1) pgParsedKey = extractedKeys;
+              else if (extractedKeys.length === 1) pgParsedKey = extractedKeys[0];
+            }
+
             let parsedStatements = null;
             let singleBsAnswer = 'BENAR';
             if (type === 'BS') {
@@ -456,9 +487,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
               optionImages: type === 'PG' ? { A: null, B: null, C: null, D: null } : null,
               correctAnswer:
                 type === 'PG'
-                  ? ['A', 'B', 'C', 'D'].includes(rawKey)
-                    ? rawKey
-                    : 'A'
+                  ? pgParsedKey
                   : type === 'BS' && !parsedStatements
                   ? singleBsAnswer
                   : null,
@@ -665,25 +694,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     0
   );
 
-  const availableGradeClasses = [
-    ...new Set(
-      mySubmissions
-        .map((s) => users.find((u) => u.id === s.student_id)?.class_name)
-        .filter(Boolean)
-    ),
-  ].sort();
-
-  const availableGradeSubjects = [...new Set(myExams.map((e) => e.subject).filter(Boolean))].sort();
-
-  const filteredGradeSubmissions = mySubmissions.filter((sub) => {
-    const stu = users.find((u) => u.id === sub.student_id);
-    const ex = exams.find((e) => e.id === sub.exam_id);
-    if (gradeClassFilter !== 'ALL' && stu?.class_name !== gradeClassFilter) return false;
-    if (gradeSubjectFilter !== 'ALL' && ex?.subject !== gradeSubjectFilter) return false;
-    if (gradeExamFilter !== 'ALL' && sub.exam_id !== gradeExamFilter) return false;
-    return true;
-  });
-
   const openEssayGradingModal = async (sub) => {
     let examObj = exams.find((e) => e.id === sub.exam_id);
     if (examObj && !Array.isArray(examObj.questions)) {
@@ -795,220 +805,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     } finally {
       setDeletingExamId(null);
     }
-  };
-
-  const handleDeleteSubmission = async (subId, studentName) => {
-    if (!window.confirm(`Hapus hasil nilai ujian milik "${studentName}"? Siswa dapat mengerjakan ulang setelah dihapus.`)) {
-      return;
-    }
-    setDeletingSubId(subId);
-    try {
-      const { error } = await supabase.from('submissions').delete().eq('id', subId);
-      if (error) {
-        showToast(`Gagal menghapus nilai: ${error.message}`, 'error');
-      } else {
-        showToast('Data nilai siswa berhasil dihapus.');
-        await refreshData();
-      }
-    } finally {
-      setDeletingSubId(null);
-    }
-  };
-
-  const exportGradesToExcel = () => {
-    const targetList = filteredGradeSubmissions;
-    if (targetList.length === 0) {
-      showToast('Tidak ada data nilai pada filter yang dipilih untuk diunduh.', 'error');
-      return;
-    }
-
-    const sortedList = [...targetList].sort((a, b) => {
-      const stuA = users.find((u) => u.id === a.student_id);
-      const stuB = users.find((u) => u.id === b.student_id);
-      const clsCompare = (stuA?.class_name || '').localeCompare(stuB?.class_name || '');
-      if (clsCompare !== 0) return clsCompare;
-      return (stuA?.name || '').localeCompare(stuB?.name || '');
-    });
-
-    const rows = sortedList.map((sub, idx) => {
-      const stu = users.find((u) => u.id === sub.student_id);
-      const ex = exams.find((e) => e.id === sub.exam_id);
-      return {
-        No: idx + 1,
-        No_Peserta: stu?.exam_number || '-',
-        NISN_Username: stu?.username || '-',
-        Nama_Siswa: stu?.name || '-',
-        Kelas: stu?.class_name || '-',
-        Mata_Pelajaran: ex?.subject || '-',
-        Judul_Ujian: ex?.title || '-',
-        Skor_Otomatis: sub.pg_score,
-        Skor_Esai: sub.essay_score,
-        Nilai_Akhir: sub.total_score,
-        Status_Koreksi: sub.is_essay_graded ? 'Final' : 'Menunggu Koreksi Esai',
-        Status_Ujian: sub.status === 'terminated' ? 'Dihentikan (Pelanggaran 3x)' : 'Selesai Normal',
-        Jumlah_Pelanggaran: sub.violations?.length || 0,
-      };
-    });
-
-    let filterTag = 'Semua_Data';
-    if (gradeClassFilter !== 'ALL' && gradeSubjectFilter !== 'ALL') {
-      filterTag = `Kelas_${gradeClassFilter}_${gradeSubjectFilter.replace(/\s+/g, '_')}`;
-    } else if (gradeClassFilter !== 'ALL') {
-      filterTag = `Kelas_${gradeClassFilter}`;
-    } else if (gradeSubjectFilter !== 'ALL') {
-      filterTag = `Mapel_${gradeSubjectFilter.replace(/\s+/g, '_')}`;
-    }
-
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Rekap_Nilai');
-    XLSX.writeFile(wb, `Rekap_Nilai_${filterTag}.xlsx`);
-    showToast(`Berhasil mengunduh ${rows.length} baris rekap nilai!`);
-  };
-
-  const handlePrintStudentReportPDF = (studentId) => {
-    const stu = users.find((u) => u.id === studentId);
-    if (!stu) return;
-
-    const studentSubs = submissions.filter((s) => s.student_id === stu.id);
-    if (studentSubs.length === 0) {
-      showToast('Siswa ini belum memiliki riwayat ujian yang dikumpulkan.', 'error');
-      return;
-    }
-
-    const printWindow = window.open('', '_blank', 'width=900,height=700');
-    if (!printWindow) {
-      showToast('Pop-up diblokir oleh browser. Izinkan pop-up untuk mencetak PDF.', 'error');
-      return;
-    }
-
-    const logoUrl = `${window.location.origin}/logo.png`;
-    const avgScore = Math.round(
-      studentSubs.reduce((acc, cur) => acc + (Number(cur.total_score) || 0), 0) / studentSubs.length
-    );
-
-    const rowsHtml = studentSubs
-      .map((sub, idx) => {
-        const ex = exams.find((e) => e.id === sub.exam_id);
-        const statusText =
-          sub.status === 'terminated'
-            ? `Dihentikan (${sub.violations?.length || 3}x Pelanggaran)`
-            : sub.is_essay_graded
-            ? 'Final'
-            : 'Sementara (Esai Belum Dikoreksi)';
-
-        return `
-          <tr>
-            <td style="text-align:center;">${idx + 1}</td>
-            <td>${ex?.subject || '-'}</td>
-            <td>${ex?.title || '-'}</td>
-            <td style="text-align:center;">${sub.pg_score}</td>
-            <td style="text-align:center;">${sub.essay_score}</td>
-            <td style="text-align:center; font-weight:bold; font-size:14px;">${sub.total_score}</td>
-            <td style="text-align:center;">${statusText}</td>
-          </tr>
-        `;
-      })
-      .join('');
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Laporan Nilai Ujian - ${stu.name}</title>
-        <style>
-          body { font-family: Arial, Helvetica, sans-serif; padding: 28px; color: #1e293b; }
-          .header-kop {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 14px;
-            border-bottom: 3px double #1e293b;
-            padding-bottom: 12px;
-            margin-bottom: 20px;
-          }
-          .kop-logo { width: 56px; height: 56px; object-fit: contain; flex-shrink: 0; }
-          .kop-text { text-align: center; }
-          .kop-text h1 { margin: 0; font-size: 18px; text-transform: uppercase; letter-spacing: 0.5px; }
-          .kop-text p { margin: 4px 0 0 0; font-size: 12px; color: #475569; }
-          .meta { width: 100%; margin-bottom: 18px; font-size: 13px; }
-          .meta td { padding: 3px 6px; }
-          table.grades { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 24px; }
-          table.grades th, table.grades td { border: 1px solid #94a3b8; padding: 8px 10px; }
-          table.grades th { background-color: #f1f5f9; text-align: center; font-weight: bold; }
-          .summary { text-align: right; font-size: 14px; margin-bottom: 36px; }
-          .footer { display: flex; justify-content: flex-end; font-size: 12px; }
-          .sign-box { text-align: center; width: 220px; }
-          @media print { body { padding: 0; } @page { margin: 15mm; } }
-        </style>
-      </head>
-      <body>
-        <div class="header-kop">
-          <img src="${logoUrl}" alt="Logo Sekolah" class="kop-logo" onerror="this.style.display='none'" />
-          <div class="kop-text">
-            <h1>MTs Subanul Yaum</h1>
-            <p>Laporan Hasil Evaluasi / Ujian Online Siswa</p>
-          </div>
-        </div>
-        <table class="meta">
-          <tr>
-            <td style="width:140px;"><strong>Nama Siswa</strong></td>
-            <td style="width:10px;">:</td>
-            <td>${stu.name}</td>
-            <td style="width:140px;"><strong>Kelas</strong></td>
-            <td style="width:10px;">:</td>
-            <td>${stu.class_name || '-'}</td>
-          </tr>
-          <tr>
-            <td><strong>No. Peserta / NISN</strong></td>
-            <td>:</td>
-            <td>${stu.exam_number || stu.username}</td>
-            <td><strong>Tanggal Cetak</strong></td>
-            <td>:</td>
-            <td>${new Date().toLocaleDateString('id-ID', { dateStyle: 'long' })}</td>
-          </tr>
-        </table>
-        <table class="grades">
-          <thead>
-            <tr>
-              <th style="width:36px;">No</th>
-              <th>Mata Pelajaran</th>
-              <th>Paket / Judul Ujian</th>
-              <th style="width:75px;">Skor Auto</th>
-              <th style="width:75px;">Skor Esai</th>
-              <th style="width:85px;">Nilai Akhir</th>
-              <th style="width:130px;">Keterangan</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-        <div class="summary">Rata-Rata Nilai Ujian: <strong>${avgScore}</strong></div>
-        <div class="footer">
-          <div class="sign-box">
-            <p>Mengetahui,<br/>Guru / Wali Kelas</p>
-            <br/><br/><br/>
-            <p><strong><u>${currentUser.name}</u></strong></p>
-          </div>
-        </div>
-        <script>
-          window.onload = function() {
-            var imgs = document.images;
-            var loaded = 0;
-            if (!imgs || imgs.length === 0) { setTimeout(function() { window.print(); }, 250); return; }
-            function checkDone() {
-              loaded++;
-              if (loaded >= imgs.length) setTimeout(function() { window.print(); }, 250);
-            }
-            for (var i = 0; i < imgs.length; i++) {
-              if (imgs[i].complete) checkDone();
-              else { imgs[i].onload = checkDone; imgs[i].onerror = checkDone; }
-            }
-          };
-        </script>
-      </body>
-      </html>
-    `);
-    printWindow.document.close();
   };
 
   const handlePrintProctorSchedulePDF = () => {
@@ -1351,7 +1147,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                 <span>Import Soal Cepat via Excel (.xlsx)</span>
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Mendukung tipe soal <b>PG</b>, <b>BS</b>, <b>MENJODOHKAN</b>, <b>ESAI</b>, serta rumus matematika format LaTeX <code>$...$</code>.
+                Mendukung tipe soal <b>PG</b> (1 kunci atau multi-kunci seperti <code>A,C</code>), <b>BS</b>, <b>MENJODOHKAN</b>, <b>ESAI</b>, serta rumus matematika <code>$...$</code>.
               </p>
             </div>
             <div className="flex flex-wrap gap-2 shrink-0">
@@ -1504,6 +1300,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
               const isUploadingImg = uploadingMediaQId?.id === q.id && uploadingMediaQId?.type === 'image';
               const isUploadingAud = uploadingMediaQId?.id === q.id && uploadingMediaQId?.type === 'audio';
               const hasMathNotation = String(q.question || '').includes('$');
+              const pgCorrectKeys = q.type === 'PG' ? getPGCorrectAnswers(q) : [];
               const maxAllowedForThisEssay =
                 q.type === 'ESAI'
                   ? Math.max(
@@ -1531,7 +1328,9 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                         }`}
                       >
                         {q.type === 'PG'
-                          ? 'Pilihan Ganda'
+                          ? pgCorrectKeys.length > 1
+                            ? `Pilihan Ganda (Multi-Kunci: ${pgCorrectKeys.join(', ')})`
+                            : 'Pilihan Ganda'
                           : q.type === 'BS'
                           ? 'Benar / Salah'
                           : q.type === 'MENJODOHKAN'
@@ -1727,97 +1526,111 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                   )}
 
                   {q.type === 'PG' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                      {['A', 'B', 'C', 'D'].map((opt) => {
-                        const optVal = q.options?.[opt] || '';
-                        const optImg = q.optionImages?.[opt] || null;
-                        const isUploadingOptImg =
-                          uploadingMediaQId?.id === q.id && uploadingMediaQId?.type === `opt_${opt}`;
+                    <div className="space-y-2.5 pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-emerald-50/80 border border-emerald-200 px-3 py-1.5 rounded-xl text-emerald-900">
+                        <span>
+                          Klik tombol huruf <b>A / B / C / D</b> di sebelah kiri opsi untuk menandai kunci jawaban (bisa pilih <b>lebih dari 1</b> jika jawaban benar lebih dari satu).
+                        </span>
+                        <span className="font-extrabold">Kunci Aktif: {pgCorrectKeys.join(', ')}</span>
+                      </div>
 
-                        return (
-                          <div
-                            key={opt}
-                            className="p-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-2"
-                          >
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => updateQuestion(q.id, 'correctAnswer', opt)}
-                                className={`w-8 h-8 rounded-lg font-bold text-xs shrink-0 border transition ${
-                                  q.correctAnswer === opt
-                                    ? 'bg-emerald-600 text-white border-emerald-600'
-                                    : 'bg-white text-slate-600 border-slate-300'
-                                }`}
-                                title="Klik untuk jadikan kunci jawaban"
-                              >
-                                {opt}
-                              </button>
-                              <input
-                                type="text"
-                                required={!optImg}
-                                value={optVal}
-                                onChange={(e) => updateOption(q.id, opt, e.target.value)}
-                                onPaste={(e) => handleOptionPaste(e, q.id, opt)}
-                                placeholder={
-                                  optImg
-                                    ? `Keterangan teks Opsi ${opt} (opsional)...`
-                                    : `Pilihan ${opt} (teks, $...$, atau Ctrl+V gambar)`
-                                }
-                                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
-                              />
-                              <label
-                                title={`Upload gambar untuk Opsi ${opt}`}
-                                className={`p-2 rounded-xl border shrink-0 transition ${
-                                  isUploadingOptImg
-                                    ? 'bg-slate-200 border-slate-300 text-slate-400 cursor-wait'
-                                    : 'bg-white hover:bg-indigo-50 border-slate-300 text-indigo-600 cursor-pointer'
-                                }`}
-                              >
-                                {isUploadingOptImg ? (
-                                  <RefreshCw className="w-4 h-4 animate-spin" />
-                                ) : (
-                                  <ImageIcon className="w-4 h-4" />
-                                )}
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  disabled={isUploadingOptImg}
-                                  onChange={(e) => {
-                                    handleOptionImageUpload(q.id, opt, e.target.files[0]);
-                                    e.target.value = '';
-                                  }}
-                                  className="hidden"
-                                />
-                              </label>
-                            </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {['A', 'B', 'C', 'D'].map((opt) => {
+                          const optVal = q.options?.[opt] || '';
+                          const optImg = q.optionImages?.[opt] || null;
+                          const isKeyActive = pgCorrectKeys.includes(opt);
+                          const isUploadingOptImg =
+                            uploadingMediaQId?.id === q.id && uploadingMediaQId?.type === `opt_${opt}`;
 
-                            {optVal.includes('$') && (
-                              <div className="pl-10 text-xs text-indigo-900 bg-indigo-50/70 px-2.5 py-1 rounded-lg border border-indigo-100">
-                                <MathText text={optVal} />
-                              </div>
-                            )}
-
-                            {optImg && (
-                              <div className="pl-10 flex items-start gap-2">
-                                <div className="bg-white p-1.5 rounded-xl border border-slate-200">
-                                  <img
-                                    src={optImg}
-                                    alt={`Gambar Opsi ${opt}`}
-                                    className="max-h-28 w-auto rounded-lg object-contain"
-                                  />
-                                </div>
+                          return (
+                            <div
+                              key={opt}
+                              className={`p-2.5 rounded-2xl border space-y-2 transition ${
+                                isKeyActive
+                                  ? 'border-emerald-400 bg-emerald-50/40'
+                                  : 'border-slate-200 bg-slate-50/60'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => updateOptionImage(q.id, opt, null)}
-                                  className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-[11px] font-bold"
+                                  onClick={() => togglePGCorrectAnswer(q.id, opt)}
+                                  className={`w-8 h-8 rounded-lg font-bold text-xs shrink-0 border transition ${
+                                    isKeyActive
+                                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                      : 'bg-white text-slate-600 border-slate-300 hover:border-emerald-400'
+                                  }`}
+                                  title="Klik untuk aktif/nonaktifkan sebagai kunci jawaban"
                                 >
-                                  Hapus Gambar
+                                  {opt}
                                 </button>
+                                <input
+                                  type="text"
+                                  required={!optImg}
+                                  value={optVal}
+                                  onChange={(e) => updateOption(q.id, opt, e.target.value)}
+                                  onPaste={(e) => handleOptionPaste(e, q.id, opt)}
+                                  placeholder={
+                                    optImg
+                                      ? `Keterangan teks Opsi ${opt} (opsional)...`
+                                      : `Pilihan ${opt} (teks, $...$, atau Ctrl+V gambar)`
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                                />
+                                <label
+                                  title={`Upload gambar untuk Opsi ${opt}`}
+                                  className={`p-2 rounded-xl border shrink-0 transition ${
+                                    isUploadingOptImg
+                                      ? 'bg-slate-200 border-slate-300 text-slate-400 cursor-wait'
+                                      : 'bg-white hover:bg-indigo-50 border-slate-300 text-indigo-600 cursor-pointer'
+                                  }`}
+                                >
+                                  {isUploadingOptImg ? (
+                                    <RefreshCw className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <ImageIcon className="w-4 h-4" />
+                                  )}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={isUploadingOptImg}
+                                    onChange={(e) => {
+                                      handleOptionImageUpload(q.id, opt, e.target.files[0]);
+                                      e.target.value = '';
+                                    }}
+                                    className="hidden"
+                                  />
+                                </label>
                               </div>
-                            )}
-                          </div>
-                        );
-                      })}
+
+                              {optVal.includes('$') && (
+                                <div className="pl-10 text-xs text-indigo-900 bg-indigo-50/70 px-2.5 py-1 rounded-lg border border-indigo-100">
+                                  <MathText text={optVal} />
+                                </div>
+                              )}
+
+                              {optImg && (
+                                <div className="pl-10 flex items-start gap-2">
+                                  <div className="bg-white p-1.5 rounded-xl border border-slate-200">
+                                    <img
+                                      src={optImg}
+                                      alt={`Gambar Opsi ${opt}`}
+                                      className="max-h-28 w-auto rounded-lg object-contain"
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateOptionImage(q.id, opt, null)}
+                                    className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-[11px] font-bold"
+                                  >
+                                    Hapus Gambar
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
 
@@ -2248,7 +2061,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         </div>
       )}
 
-      {/* TAB 5: LIVE MONITORING (Seluruh guru dapat memantau semua ujian sebagai pengawas) */}
+      {/* TAB 5: LIVE MONITORING */}
       {tab === 'live' && (
         <LiveMonitoringPanel
           exams={exams}
@@ -2262,21 +2075,19 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
       )}
 
       {/* TAB 6: NILAI & KOREKSI ESAI */}
-      {/* TAB 6: NILAI & KOREKSI ESAI */}
-{tab === 'grades' && (
-  <GradesAndCorrectionPanel
-    currentUser={currentUser}
-    exams={exams}
-    myExams={myExams}
-    submissions={submissions}
-    mySubmissions={mySubmissions}
-    users={users}
-    openEssayGradingModal={openEssayGradingModal}
-    refreshData={refreshData}
-    showToast={showToast}
-  />
-)}
-    
+      {tab === 'grades' && (
+        <GradesAndCorrectionPanel
+          currentUser={currentUser}
+          exams={exams}
+          myExams={myExams}
+          submissions={submissions}
+          mySubmissions={mySubmissions}
+          users={users}
+          openEssayGradingModal={openEssayGradingModal}
+          refreshData={refreshData}
+          showToast={showToast}
+        />
+      )}
 
       {/* TAB 7: BERITA ACARA */}
       {tab === 'berita_acara' && (
