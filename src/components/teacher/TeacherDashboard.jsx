@@ -40,10 +40,14 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
   const [uploadingMediaQId, setUploadingMediaQId] = useState(null);
   const [deletingExamId, setDeletingExamId] = useState(null);
 
-  // State Filter Jadwal Seluruh Ujian & Jadwal Mengawas Saya
-  const [allSchedDateFilter, setAllSchedDateFilter] = useState('ALL');
+  // Filter Bank Soal Saya (WAJIB pilih Kelas terlebih dahulu: '')
+  const [myExamClassFilter, setMyExamClassFilter] = useState('');
+  const [myExamSubjectFilter, setMyExamSubjectFilter] = useState('ALL');
+
+  // State Filter Jadwal Seluruh Ujian & Jadwal Mengawas Saya (WAJIB pilih Tanggal terlebih dahulu: '')
+  const [allSchedDateFilter, setAllSchedDateFilter] = useState('');
   const [allSchedDayFilter, setAllSchedDayFilter] = useState('ALL');
-  const [proctorDateFilter, setProctorDateFilter] = useState('ALL');
+  const [proctorDateFilter, setProctorDateFilter] = useState('');
   const [proctorDayFilter, setProctorDayFilter] = useState('ALL');
 
   const [gradingSubmission, setGradingSubmission] = useState(null);
@@ -150,7 +154,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     setQuestions((prev) => prev.map((q) => (q.id === id ? { ...q, [field]: value } : q)));
   };
 
-  // Toggle kunci jawaban PG (mendukung 1 kunci maupun >1 kunci benar)
   const togglePGCorrectAnswer = (qId, optKey) => {
     setQuestions((prev) =>
       prev.map((q) => {
@@ -352,7 +355,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
             const type = ['PG', 'BS', 'MENJODOHKAN', 'ESAI'].includes(rawType) ? rawType : 'PG';
             const rawKey = String(row.kunci_jawaban || '').trim().toUpperCase();
 
-            // Parse kunci PG (mendukung 'A' maupun 'A,C' atau 'AC')
             let pgParsedKey = 'A';
             if (type === 'PG') {
               const extractedKeys = [...new Set(rawKey.replace(/[^A-D]/g, '').split(''))].sort();
@@ -529,6 +531,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
             ? `Perubahan ujian "${payload.title}" berhasil disimpan!`
             : `Paket ujian tersimpan! Token Ujian: ${payload.token}`
         );
+        setMyExamClassFilter(payload.target_class);
         resetExamForm();
         await refreshData();
         setTab('my_exams');
@@ -540,6 +543,19 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
 
   const myExams = exams.filter((e) => e.teacher_id === currentUser.id || currentUser.role === 'admin');
   const mySubmissions = submissions.filter((s) => myExams.some((e) => e.id === s.exam_id));
+
+  // Filter Bank Soal Saya (WAJIB pilih Kelas terlebih dahulu)
+  const availableMyExamClasses = [...new Set(myExams.map((e) => e.target_class).filter(Boolean))].sort();
+  const availableMyExamSubjects = [...new Set(myExams.map((e) => e.subject).filter(Boolean))].sort();
+  const isMyExamFilterSelected = Boolean(myExamClassFilter);
+
+  const filteredMyExams = isMyExamFilterSelected
+    ? myExams.filter((ex) => {
+        if (myExamClassFilter !== 'ALL' && ex.target_class !== myExamClassFilter) return false;
+        if (myExamSubjectFilter !== 'ALL' && ex.subject !== myExamSubjectFilter) return false;
+        return true;
+      })
+    : [];
 
   // Helpers Jadwal Seluruh Ujian & Jadwal Mengawas Saya
   const formatIndoDate = (dateStr) => {
@@ -570,23 +586,35 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
     return Boolean(proctor && myName && (proctor === myName || proctor.includes(myName) || myName.includes(proctor)));
   };
 
-  const filteredAllSchedules = schedules.filter((sch) => {
-    if (allSchedDateFilter !== 'ALL' && sch.exam_date !== allSchedDateFilter) return false;
-    if (allSchedDayFilter !== 'ALL' && getDayName(sch.exam_date) !== allSchedDayFilter) return false;
-    return true;
-  });
+  // Jadwal Seluruh Ujian (WAJIB pilih Tanggal terlebih dahulu)
+  const isAllSchedFilterSelected = Boolean(allSchedDateFilter);
+  const filteredAllSchedules = isAllSchedFilterSelected
+    ? schedules.filter((sch) => {
+        if (allSchedDateFilter !== 'ALL' && sch.exam_date !== allSchedDateFilter) return false;
+        if (allSchedDayFilter !== 'ALL' && getDayName(sch.exam_date) !== allSchedDayFilter) return false;
+        return true;
+      })
+    : [];
 
-  const myProctorSchedules = schedules
+  // Jadwal Mengawas Saya (WAJIB pilih Tanggal terlebih dahulu)
+  const allMyProctorDays = schedules
     .map((sch) => ({
       ...sch,
       mySlots: (sch.slots || []).filter((sl) => isMyProctorSlot(sl)),
     }))
-    .filter((sch) => sch.mySlots.length > 0)
-    .filter((sch) => {
-      if (proctorDateFilter !== 'ALL' && sch.exam_date !== proctorDateFilter) return false;
-      if (proctorDayFilter !== 'ALL' && getDayName(sch.exam_date) !== proctorDayFilter) return false;
-      return true;
-    });
+    .filter((sch) => sch.mySlots.length > 0);
+
+  const availableProctorDates = [...new Set(allMyProctorDays.map((s) => s.exam_date).filter(Boolean))].sort();
+  const availableProctorDays = [...new Set(allMyProctorDays.map((s) => getDayName(s.exam_date)).filter(Boolean))];
+  const isProctorFilterSelected = Boolean(proctorDateFilter);
+
+  const myProctorSchedules = isProctorFilterSelected
+    ? allMyProctorDays.filter((sch) => {
+        if (proctorDateFilter !== 'ALL' && sch.exam_date !== proctorDateFilter) return false;
+        if (proctorDayFilter !== 'ALL' && getDayName(sch.exam_date) !== proctorDayFilter) return false;
+        return true;
+      })
+    : [];
 
   const myProctorTotalSessions = schedules.reduce(
     (sum, sch) => sum + (sch.slots || []).filter((sl) => isMyProctorSlot(sl)).length,
@@ -706,6 +734,10 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
   };
 
   const handlePrintProctorSchedulePDF = () => {
+    if (!isProctorFilterSelected) {
+      showToast('Silakan pilih tanggal mengawas terlebih dahulu sebelum mencetak PDF.', 'error');
+      return;
+    }
     if (!myProctorSchedules || myProctorSchedules.length === 0) {
       showToast('Tidak ada jadwal mengawas pada filter saat ini untuk dicetak.', 'error');
       return;
@@ -1116,7 +1148,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
               </div>
             </div>
 
-            {/* INDIKATOR SKEMA PENILAIAN OTOMATIS (100 OBJEKTIF + 100 ESAI -> 60% : 40%) */}
             {questions.length > 0 && (
               <div
                 className={`p-4 rounded-2xl border-2 transition ${
@@ -1239,7 +1270,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                     </div>
                   </div>
 
-                  {/* Toolbar Sisip Rumus Cepat & Info Paste Gambar */}
                   <div className="flex flex-wrap items-center justify-between gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200">
                     <div className="flex flex-wrap items-center gap-1">
                       <span className="text-[11px] font-bold text-slate-500 mr-1">Sisip Rumus:</span>
@@ -1279,7 +1309,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
                   />
 
-                  {/* Live Preview Rumus KaTeX */}
                   {hasMathNotation && (
                     <div className="bg-indigo-50/70 border border-indigo-200 px-3.5 py-2 rounded-xl text-sm text-slate-800">
                       <span className="text-[10px] font-extrabold uppercase text-indigo-700 block mb-0.5">
@@ -1658,272 +1687,426 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         </form>
       )}
 
-      {/* TAB 2: BANK SOAL SAYA */}
+      {/* TAB 2: BANK SOAL SAYA (WAJIB PILIH KELAS TERLEBIH DAHULU) */}
       {tab === 'my_exams' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {myExams.map((ex) => (
-            <div key={ex.id} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-              <div className="flex justify-between items-start gap-2">
-                <div>
-                  <span className="px-2.5 py-0.5 bg-indigo-50 text-indigo-700 font-bold text-xs rounded-lg">
-                    Kelas {ex.target_class}
-                  </span>
-                  <h3 className="font-bold text-slate-800 text-base mt-1.5">{ex.title}</h3>
-                  <p className="text-xs text-slate-500">
-                    {ex.subject} • {ex.duration_minutes} Menit • {ex.questions?.length || 0} Soal
-                  </p>
-                </div>
-                <div className="flex flex-col items-end gap-1.5 shrink-0">
-                  <div className="text-right">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Token Ujian</span>
-                    <span className="px-3 py-1 bg-amber-100 text-amber-900 font-mono font-extrabold rounded-lg text-sm">
-                      {ex.token}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleStartEditExam(ex)}
-                      className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1 transition"
-                      title="Edit Soal / Pengaturan Ujian"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Edit</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (Array.isArray(ex.questions)) {
-                          setCloningExam(ex);
-                          return;
-                        }
-                        const { data, error } = await supabase
-                          .from('exams')
-                          .select('*')
-                          .eq('id', ex.id)
-                          .single();
-                        if (error || !data) {
-                          showToast('Gagal memuat butir soal untuk diduplikat.', 'error');
-                          return;
-                        }
-                        setCloningExam(data);
-                      }}
-                      className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1 transition"
-                      title="Duplikat Paket Ujian"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Duplikat</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={deletingExamId === ex.id}
-                      onClick={() => handleDeleteExam(ex)}
-                      className="px-2.5 py-1 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1 transition disabled:opacity-50"
-                      title="Hapus Paket Ujian"
-                    >
-                      {deletingExamId === ex.id ? (
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Trash2 className="w-3.5 h-3.5" />
-                      )}
-                      <span>{deletingExamId === ex.id ? 'Menghapus...' : 'Hapus'}</span>
-                    </button>
-                  </div>
-                </div>
+        <div className="space-y-4">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+            <div>
+              <h2 className="font-bold text-slate-800 text-sm">Bank Soal & Paket Ujian Saya</h2>
+              <p className="text-xs text-slate-500">
+                Silakan pilih kelas tujuan terlebih dahulu untuk memuat daftar paket ujian dan token Anda.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  1. Pilih Kelas Tujuan (Wajib)
+                </label>
+                <select
+                  value={myExamClassFilter}
+                  onChange={(e) => setMyExamClassFilter(e.target.value)}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold outline-none transition ${
+                    !isMyExamFilterSelected
+                      ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-200 text-slate-800'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
+                >
+                  <option value="">-- Pilih Kelas Terlebih Dahulu --</option>
+                  {availableMyExamClasses.map((cls) => (
+                    <option key={cls} value={cls}>
+                      Kelas {cls}
+                    </option>
+                  ))}
+                  {availableMyExamClasses.length > 0 && (
+                    <option value="ALL">Tampilkan Semua Kelas ({myExams.length})</option>
+                  )}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  2. Filter Mata Pelajaran
+                </label>
+                <select
+                  disabled={!isMyExamFilterSelected}
+                  value={myExamSubjectFilter}
+                  onChange={(e) => setMyExamSubjectFilter(e.target.value)}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold ${
+                    !isMyExamFilterSelected
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
+                >
+                  {!isMyExamFilterSelected ? (
+                    <option value="ALL">Pilih kelas terlebih dahulu...</option>
+                  ) : (
+                    <>
+                      <option value="ALL">Semua Mata Pelajaran</option>
+                      {availableMyExamSubjects.map((subj) => (
+                        <option key={subj} value={subj}>
+                          {subj}
+                        </option>
+                      ))}
+                    </>
+                  )}
+                </select>
               </div>
             </div>
-          ))}
-          {myExams.length === 0 && (
-            <div className="col-span-full bg-white p-10 rounded-2xl border border-dashed border-slate-300 text-center text-slate-400 text-sm">
-              Anda belum membuat paket ujian. Klik tab <b>Buat Paket Ujian</b> untuk memulai.
+          </div>
+
+          {!isMyExamFilterSelected ? (
+            <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+                <BookOpen className="w-6 h-6" />
+              </div>
+              <h3 className="font-bold text-slate-800 text-sm sm:text-base">
+                Silakan Pilih Kelas Terlebih Dahulu
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Klik dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> di atas untuk melihat daftar paket soal dan token ujian Anda.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {filteredMyExams.map((ex) => (
+                <div key={ex.id} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+                  <div className="flex justify-between items-start gap-2">
+                    <div>
+                      <span className="px-2.5 py-0.5 bg-indigo-50 text-indigo-700 font-bold text-xs rounded-lg">
+                        Kelas {ex.target_class}
+                      </span>
+                      <h3 className="font-bold text-slate-800 text-base mt-1.5">{ex.title}</h3>
+                      <p className="text-xs text-slate-500">
+                        {ex.subject} • {ex.duration_minutes} Menit • {ex.questions?.length || 0} Soal
+                      </p>
+                    </div>
+                    <div className="flex flex-col items-end gap-1.5 shrink-0">
+                      <div className="text-right">
+                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Token Ujian</span>
+                        <span className="px-3 py-1 bg-amber-100 text-amber-900 font-mono font-extrabold rounded-lg text-sm">
+                          {ex.token}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditExam(ex)}
+                          className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1 transition"
+                          title="Edit Soal / Pengaturan Ujian"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (Array.isArray(ex.questions)) {
+                              setCloningExam(ex);
+                              return;
+                            }
+                            const { data, error } = await supabase
+                              .from('exams')
+                              .select('*')
+                              .eq('id', ex.id)
+                              .single();
+                            if (error || !data) {
+                              showToast('Gagal memuat butir soal untuk diduplikat.', 'error');
+                              return;
+                            }
+                            setCloningExam(data);
+                          }}
+                          className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1 transition"
+                          title="Duplikat Paket Ujian"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Duplikat</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingExamId === ex.id}
+                          onClick={() => handleDeleteExam(ex)}
+                          className="px-2.5 py-1 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white rounded-lg text-xs font-bold inline-flex items-center gap-1 transition disabled:opacity-50"
+                          title="Hapus Paket Ujian"
+                        >
+                          {deletingExamId === ex.id ? (
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>{deletingExamId === ex.id ? 'Menghapus...' : 'Hapus'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {filteredMyExams.length === 0 && (
+                <div className="col-span-full bg-white p-10 rounded-2xl border border-dashed border-slate-300 text-center text-slate-400 text-sm">
+                  Belum ada paket ujian pada kelas atau mata pelajaran yang dipilih.
+                </div>
+              )}
             </div>
           )}
         </div>
       )}
 
-      {/* TAB 3: JADWAL SELURUH UJIAN (TANPA FILTER GURU) */}
+      {/* TAB 3: JADWAL SELURUH UJIAN (WAJIB PILIH TANGGAL TERLEBIH DAHULU) */}
       {tab === 'all_schedules' && (
         <div className="space-y-4">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
             <div>
               <h2 className="font-bold text-slate-800 text-sm">Jadwal Seluruh Pelaksanaan Ujian</h2>
-              <p className="text-xs text-slate-500">Menampilkan seluruh jadwal ujian semua mata pelajaran dan kelas.</p>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">Filter Hari</label>
-                <select
-                  value={allSchedDayFilter}
-                  onChange={(e) => setAllSchedDayFilter(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
-                >
-                  <option value="ALL">Semua Hari</option>
-                  {availableScheduleDays.map((day) => (
-                    <option key={day} value={day}>
-                      {day}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">Filter Tanggal Pelaksanaan</label>
-                <select
-                  value={allSchedDateFilter}
-                  onChange={(e) => setAllSchedDateFilter(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
-                >
-                  <option value="ALL">Semua Tanggal</option>
-                  {availableScheduleDates.map((dt) => (
-                    <option key={dt} value={dt}>
-                      {formatIndoDate(dt)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {filteredAllSchedules.map((sch) => (
-            <div key={sch.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="bg-slate-800 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-sm">{formatIndoDate(sch.exam_date)}</span>
-                <span className="text-xs bg-white/15 px-2.5 py-1 rounded-lg">
-                  {(sch.slots || []).length} Sesi Ujian
-                </span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-600 uppercase border-b border-slate-200">
-                    <tr>
-                      <th className="px-4 py-2.5">Sesi & Waktu</th>
-                      <th className="px-4 py-2.5">Mata Pelajaran</th>
-                      <th className="px-4 py-2.5">Kelas</th>
-                      <th className="px-4 py-2.5">Ruang</th>
-                      <th className="px-4 py-2.5">Pengawas</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {(sch.slots || []).map((slot, i) => (
-                      <tr key={i} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-bold text-indigo-700">
-                          Sesi {slot.session || i + 1} ({slot.start_time || '-'} - {slot.end_time || '-'})
-                        </td>
-                        <td className="px-4 py-3 font-semibold text-slate-800">{slot.subject || '-'}</td>
-                        <td className="px-4 py-3 font-bold">{slot.class_name || slot.target_class || '-'}</td>
-                        <td className="px-4 py-3">{slot.room || '-'}</td>
-                        <td className="px-4 py-3 font-medium text-slate-700">{slot.proctor_name || '-'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ))}
-
-          {filteredAllSchedules.length === 0 && (
-            <div className="bg-white p-10 rounded-2xl border border-dashed border-slate-300 text-center text-slate-400 text-sm">
-              Belum ada jadwal ujian pada filter hari atau tanggal yang dipilih.
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 4: JADWAL MENGAWAS SAYA (KHUSUS GURU YANG LOGIN) */}
-      {tab === 'proctor_schedules' && (
-        <div className="space-y-4">
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-            <div>
-              <h2 className="font-bold text-slate-800 text-sm">Jadwal Mengawas Khusus: {currentUser.name}</h2>
               <p className="text-xs text-slate-500">
-                Menampilkan sesi ujian di mana Anda bertugas sebagai pengawas ruang ({myProctorTotalSessions} sesi).
+                Silakan pilih tanggal pelaksanaan ujian terlebih dahulu untuk menampilkan jadwal seluruh mata pelajaran.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">Filter Hari Mengawas</label>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  1. Pilih Tanggal Pelaksanaan (Wajib)
+                </label>
                 <select
-                  value={proctorDayFilter}
-                  onChange={(e) => setProctorDayFilter(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
+                  value={allSchedDateFilter}
+                  onChange={(e) => setAllSchedDateFilter(e.target.value)}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold outline-none transition ${
+                    !isAllSchedFilterSelected
+                      ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-200 text-slate-800'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
                 >
-                  <option value="ALL">Semua Hari</option>
-                  {availableScheduleDays.map((day) => (
-                    <option key={day} value={day}>
-                      {day}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 mb-1">Filter Tanggal Mengawas</label>
-                <select
-                  value={proctorDateFilter}
-                  onChange={(e) => setProctorDateFilter(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 bg-white"
-                >
-                  <option value="ALL">Semua Tanggal</option>
+                  <option value="">-- Pilih Tanggal Ujian Terlebih Dahulu --</option>
                   {availableScheduleDates.map((dt) => (
                     <option key={dt} value={dt}>
                       {formatIndoDate(dt)}
                     </option>
                   ))}
+                  {availableScheduleDates.length > 0 && (
+                    <option value="ALL">Tampilkan Semua Tanggal ({availableScheduleDates.length})</option>
+                  )}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">2. Filter Hari</label>
+                <select
+                  disabled={!isAllSchedFilterSelected}
+                  value={allSchedDayFilter}
+                  onChange={(e) => setAllSchedDayFilter(e.target.value)}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold ${
+                    !isAllSchedFilterSelected
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
+                >
+                  {!isAllSchedFilterSelected ? (
+                    <option value="ALL">Pilih tanggal terlebih dahulu...</option>
+                  ) : (
+                    <>
+                      <option value="ALL">Semua Hari</option>
+                      {availableScheduleDays.map((day) => (
+                        <option key={day} value={day}>
+                          {day}
+                        </option>
+                      ))}
+                    </>
+                  )}
                 </select>
               </div>
             </div>
           </div>
 
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={handlePrintProctorSchedulePDF}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm transition"
-            >
-              <Printer className="w-4 h-4" />
-              <span>Cetak PDF Jadwal Mengawas</span>
-            </button>
+          {!isAllSchedFilterSelected ? (
+            <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto">
+                <Calendar className="w-6 h-6" />
+              </div>
+              <h3 className="font-bold text-slate-800 text-sm sm:text-base">
+                Silakan Pilih Tanggal Ujian Terlebih Dahulu
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Klik dropdown <strong>"-- Pilih Tanggal Ujian Terlebih Dahulu --"</strong> di atas untuk melihat rincian sesi, ruang, dan pengawas ujian.
+              </p>
+            </div>
+          ) : (
+            <>
+              {filteredAllSchedules.map((sch) => (
+                <div key={sch.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                  <div className="bg-slate-800 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-sm">{formatIndoDate(sch.exam_date)}</span>
+                    <span className="text-xs bg-white/15 px-2.5 py-1 rounded-lg">
+                      {(sch.slots || []).length} Sesi Ujian
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-slate-600 uppercase border-b border-slate-200">
+                        <tr>
+                          <th className="px-4 py-2.5">Sesi & Waktu</th>
+                          <th className="px-4 py-2.5">Mata Pelajaran</th>
+                          <th className="px-4 py-2.5">Kelas</th>
+                          <th className="px-4 py-2.5">Ruang</th>
+                          <th className="px-4 py-2.5">Pengawas</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(sch.slots || []).map((slot, i) => (
+                          <tr key={i} className="hover:bg-slate-50">
+                            <td className="px-4 py-3 font-bold text-indigo-700">
+                              Sesi {slot.session || i + 1} ({slot.start_time || '-'} - {slot.end_time || '-'})
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-slate-800">{slot.subject || '-'}</td>
+                            <td className="px-4 py-3 font-bold">{slot.class_name || slot.target_class || '-'}</td>
+                            <td className="px-4 py-3">{slot.room || '-'}</td>
+                            <td className="px-4 py-3 font-medium text-slate-700">{slot.proctor_name || '-'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+
+              {filteredAllSchedules.length === 0 && (
+                <div className="bg-white p-10 rounded-2xl border border-dashed border-slate-300 text-center text-slate-400 text-sm">
+                  Belum ada jadwal ujian pada filter hari atau tanggal yang dipilih.
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: JADWAL MENGAWAS SAYA (WAJIB PILIH TANGGAL TERLEBIH DAHULU) */}
+      {tab === 'proctor_schedules' && (
+        <div className="space-y-4">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-bold text-slate-800 text-sm">Jadwal Mengawas Khusus: {currentUser.name}</h2>
+                <p className="text-xs text-slate-500">
+                  Pilih tanggal mengawas terlebih dahulu untuk menampilkan sesi tugas pengawas Anda ({myProctorTotalSessions} total sesi).
+                </p>
+              </div>
+              {isProctorFilterSelected && myProctorSchedules.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handlePrintProctorSchedulePDF}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm transition"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Cetak PDF Jadwal Mengawas</span>
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  1. Pilih Tanggal Mengawas (Wajib)
+                </label>
+                <select
+                  value={proctorDateFilter}
+                  onChange={(e) => setProctorDateFilter(e.target.value)}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold outline-none transition ${
+                    !isProctorFilterSelected
+                      ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-200 text-slate-800'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
+                >
+                  <option value="">-- Pilih Tanggal Mengawas Terlebih Dahulu --</option>
+                  {availableProctorDates.map((dt) => (
+                    <option key={dt} value={dt}>
+                      {formatIndoDate(dt)}
+                    </option>
+                  ))}
+                  {availableProctorDates.length > 0 && (
+                    <option value="ALL">Tampilkan Semua Tanggal Mengawas ({availableProctorDates.length})</option>
+                  )}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">2. Filter Hari Mengawas</label>
+                <select
+                  disabled={!isProctorFilterSelected}
+                  value={proctorDayFilter}
+                  onChange={(e) => setProctorDayFilter(e.target.value)}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold ${
+                    !isProctorFilterSelected
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'border-slate-300 text-slate-700 bg-white'
+                  }`}
+                >
+                  {!isProctorFilterSelected ? (
+                    <option value="ALL">Pilih tanggal terlebih dahulu...</option>
+                  ) : (
+                    <>
+                      <option value="ALL">Semua Hari</option>
+                      {availableProctorDays.map((day) => (
+                        <option key={day} value={day}>
+                          {day}
+                        </option>
+                      ))}
+                    </>
+                  )}
+                </select>
+              </div>
+            </div>
           </div>
 
-          {myProctorSchedules.map((sch) => (
-            <div key={sch.id} className="bg-white rounded-2xl border border-amber-300 shadow-sm overflow-hidden">
-              <div className="bg-indigo-950 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-sm">{formatIndoDate(sch.exam_date)}</span>
-                <span className="text-xs bg-amber-400 text-slate-950 font-extrabold px-2.5 py-0.5 rounded-lg">
-                  {sch.mySlots.length} Sesi Mengawas
-                </span>
+          {!isProctorFilterSelected ? (
+            <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+                <ShieldCheck className="w-6 h-6" />
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-amber-50 text-amber-950 uppercase border-b border-amber-200">
-                    <tr>
-                      <th className="px-4 py-2.5">Sesi & Waktu</th>
-                      <th className="px-4 py-2.5">Mata Pelajaran</th>
-                      <th className="px-4 py-2.5">Kelas</th>
-                      <th className="px-4 py-2.5">Ruang Tugas</th>
-                      <th className="px-4 py-2.5">Pengawas</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {sch.mySlots.map((slot, i) => (
-                      <tr key={i} className="bg-amber-50/30 hover:bg-amber-50/70">
-                        <td className="px-4 py-3 font-bold text-indigo-700">
-                          Sesi {slot.session || i + 1} ({slot.start_time || '-'} - {slot.end_time || '-'})
-                        </td>
-                        <td className="px-4 py-3 font-semibold text-slate-800">{slot.subject || '-'}</td>
-                        <td className="px-4 py-3 font-bold">{slot.class_name || slot.target_class || '-'}</td>
-                        <td className="px-4 py-3 font-bold text-emerald-700">{slot.room || '-'}</td>
-                        <td className="px-4 py-3 font-bold text-slate-800">{slot.proctor_name || currentUser.name}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <h3 className="font-bold text-slate-800 text-sm sm:text-base">
+                Silakan Pilih Tanggal Mengawas Terlebih Dahulu
+              </h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Klik dropdown <strong>"-- Pilih Tanggal Mengawas Terlebih Dahulu --"</strong> di atas untuk memuat daftar sesi ruang tempat Anda bertugas mengawas.
+              </p>
             </div>
-          ))}
+          ) : (
+            <>
+              {myProctorSchedules.map((sch) => (
+                <div key={sch.id} className="bg-white rounded-2xl border border-amber-300 shadow-sm overflow-hidden">
+                  <div className="bg-indigo-950 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-sm">{formatIndoDate(sch.exam_date)}</span>
+                    <span className="text-xs bg-amber-400 text-slate-950 font-extrabold px-2.5 py-0.5 rounded-lg">
+                      {sch.mySlots.length} Sesi Mengawas
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-amber-50 text-amber-950 uppercase border-b border-amber-200">
+                        <tr>
+                          <th className="px-4 py-2.5">Sesi & Waktu</th>
+                          <th className="px-4 py-2.5">Mata Pelajaran</th>
+                          <th className="px-4 py-2.5">Kelas</th>
+                          <th className="px-4 py-2.5">Ruang Tugas</th>
+                          <th className="px-4 py-2.5">Pengawas</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {sch.mySlots.map((slot, i) => (
+                          <tr key={i} className="bg-amber-50/30 hover:bg-amber-50/70">
+                            <td className="px-4 py-3 font-bold text-indigo-700">
+                              Sesi {slot.session || i + 1} ({slot.start_time || '-'} - {slot.end_time || '-'})
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-slate-800">{slot.subject || '-'}</td>
+                            <td className="px-4 py-3 font-bold">{slot.class_name || slot.target_class || '-'}</td>
+                            <td className="px-4 py-3 font-bold text-emerald-700">{slot.room || '-'}</td>
+                            <td className="px-4 py-3 font-bold text-slate-800">{slot.proctor_name || currentUser.name}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
 
-          {myProctorSchedules.length === 0 && (
-            <div className="bg-white p-10 rounded-2xl border border-dashed border-slate-300 text-center text-slate-400 text-sm">
-              Tidak ada jadwal mengawas atas nama <b>{currentUser.name}</b> pada filter yang dipilih.
-            </div>
+              {myProctorSchedules.length === 0 && (
+                <div className="bg-white p-10 rounded-2xl border border-dashed border-slate-300 text-center text-slate-400 text-sm">
+                  Tidak ada jadwal mengawas atas nama <b>{currentUser.name}</b> pada filter yang dipilih.
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
@@ -1944,154 +2127,3 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
       {/* TAB 6: NILAI & KOREKSI ESAI */}
       {tab === 'grades' && (
         <GradesAndCorrectionPanel
-          currentUser={currentUser}
-          exams={exams}
-          myExams={myExams}
-          submissions={submissions}
-          mySubmissions={mySubmissions}
-          users={users}
-          openEssayGradingModal={openEssayGradingModal}
-          refreshData={refreshData}
-          showToast={showToast}
-        />
-      )}
-
-      {/* TAB 7: BERITA ACARA */}
-      {tab === 'berita_acara' && (
-        <BeritaAcaraAttendancePanel
-          exams={myExams}
-          users={users}
-          submissions={submissions}
-          schedules={schedules}
-          defaultProctorName={currentUser.name}
-          showToast={showToast}
-        />
-      )}
-
-      {/* MODAL KOREKSI ESAI */}
-      {gradingSubmission && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-2xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="p-5 bg-indigo-950 text-white flex justify-between items-center">
-              <div>
-                <h3 className="font-bold text-base">Koreksi Jawaban Esai Siswa</h3>
-                <p className="text-xs text-indigo-300">
-                  {gradingSubmission.exam?.title} • Nilai Objektif Siswa: <b>{gradingSubmission.sub?.pg_score ?? 0}</b>
-                </p>
-              </div>
-              <button onClick={() => setGradingSubmission(null)} className="p-1.5 rounded-lg bg-white/10">
-                <XCircle className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-5 overflow-y-auto space-y-4">
-              {(() => {
-                const allQs = gradingSubmission.exam?.questions || [];
-                const essayQuestions = allQs.filter((q) => q.type === 'ESAI');
-                const hasAutoQuestions = allQs.some((q) => q.type !== 'ESAI');
-
-                if (essayQuestions.length === 0) {
-                  return (
-                    <div className="p-4 rounded-2xl border border-amber-200 bg-amber-50/70 space-y-3">
-                      <div className="text-xs text-amber-950 space-y-1">
-                        <p className="font-bold text-sm">Paket ujian ini tidak memiliki soal bertipe Esai.</p>
-                        <p>
-                          Anda tetap dapat memberikan <b>Skor Esai / Nilai Tambahan (Skala 0 – 100)</b> di bawah ini.
-                        </p>
-                      </div>
-                      <div className="flex items-center justify-between bg-white p-3.5 rounded-xl border border-amber-200">
-                        <label className="text-xs font-bold text-slate-700">
-                          Input Skor Esai / Tambahan (0 - 100):
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="any"
-                          value={essayScoresInput._manual_essay ?? 0}
-                          onChange={(e) => setEssayScoresInput({ ...essayScoresInput, _manual_essay: e.target.value })}
-                          className="w-24 px-3 py-1.5 rounded-xl border-2 border-indigo-300 font-extrabold text-center text-sm text-indigo-900"
-                        />
-                      </div>
-                    </div>
-                  );
-                }
-
-                return (
-                  <>
-                    {hasAutoQuestions && (
-                      <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-950">
-                        ℹ️ Total maksimal seluruh soal esai adalah <b>100 poin</b>. Setelah disimpan, nilai akhir otomatis digabung dengan proporsi <b>60% Objektif + 40% Esai</b>.
-                      </div>
-                    )}
-                    {essayQuestions.map((q, i) => (
-                      <div key={q.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2.5">
-                        <div className="flex justify-between items-start gap-2">
-                          <p className="text-xs font-bold text-slate-800">
-                            Soal Esai #{i + 1}: <MathText text={q.question} />
-                          </p>
-                          <span className="px-2 py-0.5 bg-indigo-100 text-indigo-800 rounded text-[11px] font-bold shrink-0">
-                            Maks: {q.points} Poin
-                          </span>
-                        </div>
-                        {q.image && (
-                          <img src={q.image} alt="Gambar Soal Esai" className="max-h-36 rounded-lg border border-slate-200 object-contain" />
-                        )}
-                        <div className="bg-white p-3 rounded-xl border border-slate-200 text-sm text-slate-700 whitespace-pre-wrap">
-                          {gradingSubmission.sub?.answers?.[q.id] || <em className="text-slate-400">Tidak dijawab oleh siswa</em>}
-                        </div>
-                        <div className="flex items-center justify-end gap-2 pt-1">
-                          <label className="text-xs font-bold text-slate-600">Beri Skor (0 - {q.points}):</label>
-                          <input
-                            type="number"
-                            min="0"
-                            max={q.points}
-                            step="any"
-                            value={essayScoresInput[q.id] ?? 0}
-                            onChange={(e) => setEssayScoresInput({ ...essayScoresInput, [q.id]: e.target.value })}
-                            className="w-20 px-2.5 py-1.5 rounded-xl border border-indigo-300 font-bold text-center text-sm"
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </>
-                );
-              })()}
-            </div>
-
-            <div className="p-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
-              <button
-                onClick={() => setGradingSubmission(null)}
-                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-600"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={savingEssay}
-                onClick={handleSaveEssayGrades}
-                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white text-xs font-bold flex items-center gap-1.5"
-              >
-                {savingEssay ? (
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4" />
-                )}
-                <span>{savingEssay ? 'Menyimpan...' : 'Simpan Nilai Final'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {cloningExam && (
-        <CloneExamModal
-          sourceExam={cloningExam}
-          onClose={() => setCloningExam(null)}
-          refreshData={refreshData}
-          showToast={showToast}
-        />
-      )}
-    </div>
-  );
-}
