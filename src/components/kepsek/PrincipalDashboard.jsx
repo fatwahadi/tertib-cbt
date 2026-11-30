@@ -1,14 +1,16 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import {
   Calendar, Activity, KeyRound, Award, Eye, RefreshCw,
-  FileSpreadsheet, Printer
+  FileSpreadsheet, Printer, FileText, Users, BookOpen,
+  AlertTriangle, TrendingUp, CheckCircle2
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import TabButton from '../common/TabButton';
+import BeritaAcaraAttendancePanel from '../shared/BeritaAcaraAttendancePanel';
 
 export default function PrincipalDashboard({ currentUser, users, exams, submissions, schedules = [], showToast }) {
-  const [tab, setTab] = useState('schedules'); // schedules | live | tokens | grades
+  const [tab, setTab] = useState('schedules'); // schedules | live | tokens | grades | berita_acara
 
   // Filter Jadwal (WAJIB pilih Tanggal terlebih dahulu: '')
   const [scheduleDateFilter, setScheduleDateFilter] = useState('');
@@ -18,9 +20,10 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
   const [tokenClassFilter, setTokenClassFilter] = useState('');
   const [tokenSubjectFilter, setTokenSubjectFilter] = useState('');
 
-  // Filter Nilai (WAJIB pilih Kelas terlebih dahulu: '')
+  // Filter Nilai & KKM Analisis (WAJIB pilih Kelas terlebih dahulu: '')
   const [gradeClassFilter, setGradeClassFilter] = useState('');
   const [gradeSubjectFilter, setGradeSubjectFilter] = useState('ALL');
+  const [kkmThreshold, setKkmThreshold] = useState(75);
 
   // Live Monitoring (Mode Lihat Saja)
   const [liveExamFilter, setLiveExamFilter] = useState('ALL');
@@ -49,6 +52,32 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
       return () => clearInterval(timer);
     }
   }, [tab, fetchLiveSessions]);
+
+  // ==================== FITUR 1: RINGKASAN STATISTIK MAKRO (KPI CARDS) ====================
+  const executiveStats = useMemo(() => {
+    const totalStudents = users.filter((u) => u.role === 'siswa').length;
+    const totalTeachers = users.filter((u) => u.role === 'guru').length;
+    const totalExams = exams.length;
+    const totalSchedules = schedules.length;
+    const terminatedCount = submissions.filter((s) => s.status === 'terminated').length;
+    const validScores = submissions
+      .map((s) => Number(s.total_score))
+      .filter((n) => Number.isFinite(n));
+    const avgScore =
+      validScores.length > 0
+        ? (validScores.reduce((acc, v) => acc + v, 0) / validScores.length).toFixed(1)
+        : '0.0';
+
+    return {
+      totalStudents,
+      totalTeachers,
+      totalExams,
+      totalSchedules,
+      terminatedCount,
+      totalSubmissions: submissions.length,
+      avgScore,
+    };
+  }, [users, exams, schedules, submissions]);
 
   const formatIndoDate = (dateStr) => {
     if (!dateStr) return '-';
@@ -95,7 +124,7 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
       })
     : [];
 
-  // ==================== LIHAT NILAI (WAJIB PILIH KELAS) ====================
+  // ==================== LIHAT NILAI & ANALISIS PER KELAS/MAPEL (WAJIB PILIH KELAS) ====================
   const availableClasses = [...new Set(users.filter((u) => u.role === 'siswa').map((u) => u.class_name).filter(Boolean))].sort();
   const isGradeClassSelected = Boolean(gradeClassFilter);
 
@@ -124,6 +153,36 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
       })
     : [];
 
+  // Fitur 3: Kalkulasi Analisis Nilai Kelas/Mapel Terfilter
+  const gradeAnalysis = useMemo(() => {
+    if (filteredGradeSubmissions.length === 0) {
+      return {
+        count: 0,
+        avg: 0,
+        highest: 0,
+        lowest: 0,
+        passedCount: 0,
+        passRate: 0,
+      };
+    }
+    const scores = filteredGradeSubmissions.map((s) => Number(s.total_score) || 0);
+    const total = scores.reduce((a, b) => a + b, 0);
+    const avg = Number((total / scores.length).toFixed(1));
+    const highest = Math.max(...scores);
+    const lowest = Math.min(...scores);
+    const passedCount = scores.filter((sc) => sc >= Number(kkmThreshold || 0)).length;
+    const passRate = Math.round((passedCount / scores.length) * 100);
+
+    return {
+      count: scores.length,
+      avg,
+      highest,
+      lowest,
+      passedCount,
+      passRate,
+    };
+  }, [filteredGradeSubmissions, kkmThreshold]);
+
   const exportGradesToExcel = () => {
     if (!isGradeClassSelected) {
       showToast('Silakan pilih kelas terlebih dahulu sebelum mengunduh rekap nilai.', 'error');
@@ -145,6 +204,7 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
     const rows = sortedList.map((sub, idx) => {
       const stu = users.find((u) => u.id === sub.student_id);
       const ex = exams.find((e) => e.id === sub.exam_id);
+      const isPassed = (Number(sub.total_score) || 0) >= Number(kkmThreshold || 0);
       return {
         No: idx + 1,
         No_Peserta: stu?.exam_number || '-',
@@ -156,6 +216,7 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
         Skor_Auto: sub.pg_score,
         Skor_Esai: sub.essay_score,
         Nilai_Akhir: sub.total_score,
+        Keterangan_KKM: isPassed ? `Tuntas (>= ${kkmThreshold})` : `Belum Tuntas (< ${kkmThreshold})`,
         Status_Nilai: sub.is_essay_graded ? 'Final' : 'Sementara',
         Status_Ujian: sub.status === 'terminated' ? 'Dihentikan (Pelanggaran)' : 'Selesai',
       };
@@ -194,6 +255,7 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
       .map((sub, idx) => {
         const stu = users.find((u) => u.id === sub.student_id);
         const ex = exams.find((e) => e.id === sub.exam_id);
+        const isPassed = (Number(sub.total_score) || 0) >= Number(kkmThreshold || 0);
         return `
           <tr>
             <td style="text-align:center;">${idx + 1}</td>
@@ -203,6 +265,9 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
             <td>${ex?.subject || '-'}</td>
             <td>${ex?.title || '-'}</td>
             <td style="text-align:center; font-weight:bold;">${sub.total_score}</td>
+            <td style="text-align:center; color:${isPassed ? '#047857' : '#be123c'}; font-weight:bold;">
+              ${isPassed ? 'Tuntas' : 'Remidi'}
+            </td>
             <td style="text-align:center;">${sub.is_essay_graded ? 'Final' : 'Sementara'}</td>
           </tr>
         `;
@@ -216,9 +281,19 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
         <title>Rekap Nilai Ujian - Kepala Sekolah</title>
         <style>
           body { font-family: Arial, Helvetica, sans-serif; padding: 24px; color: #1e293b; }
-          .header { text-align: center; border-bottom: 3px double #1e293b; padding-bottom: 10px; margin-bottom: 18px; }
+          .header { text-align: center; border-bottom: 3px double #1e293b; padding-bottom: 10px; margin-bottom: 14px; }
           .header h1 { margin: 0; font-size: 18px; text-transform: uppercase; }
           .header p { margin: 4px 0 0 0; font-size: 12px; color: #475569; }
+          .stats-box {
+            display: flex;
+            justify-content: space-between;
+            background: #f8fafc;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            padding: 8px 14px;
+            margin-bottom: 14px;
+            font-size: 11.5px;
+          }
           table { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 24px; }
           th, td { border: 1px solid #94a3b8; padding: 6px 8px; }
           th { background: #f1f5f9; text-align: center; }
@@ -229,7 +304,14 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
       <body>
         <div class="header">
           <h1>MTs Subanul Yaum</h1>
-          <p>Laporan Rekapitulasi Nilai Ujian Online (Kelas: ${gradeClassFilter} | Mapel: ${gradeSubjectFilter})</p>
+          <p>Laporan Rekapitulasi Nilai Ujian Online (Kelas: ${gradeClassFilter} | Mapel: ${gradeSubjectFilter} | KKM: ${kkmThreshold})</p>
+        </div>
+        <div class="stats-box">
+          <span>Jumlah Data: <strong>${gradeAnalysis.count}</strong></span>
+          <span>Rata-Rata: <strong>${gradeAnalysis.avg}</strong></span>
+          <span>Tertinggi: <strong>${gradeAnalysis.highest}</strong></span>
+          <span>Terendah: <strong>${gradeAnalysis.lowest}</strong></span>
+          <span>Ketuntasan: <strong>${gradeAnalysis.passedCount}/${gradeAnalysis.count} (${gradeAnalysis.passRate}%)</strong></span>
         </div>
         <table>
           <thead>
@@ -241,6 +323,7 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
               <th>Mata Pelajaran</th>
               <th>Judul Ujian</th>
               <th>Nilai</th>
+              <th>KKM (${kkmThreshold})</th>
               <th>Status</th>
             </tr>
           </thead>
@@ -272,12 +355,60 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
           <div>
             <p className="font-bold text-sm">Mode Monitoring Kepala Sekolah (Hanya Lihat & Cetak Laporan)</p>
             <p className="text-xs text-indigo-200">
-              Pantau jadwal ujian, aktivitas peserta secara langsung, token soal, dan rekapitulasi nilai.
+              Pantau ringkasan statistik ujian, jadwal, aktivitas peserta secara langsung, analisis nilai, dan berita acara.
             </p>
           </div>
         </div>
       </div>
 
+      {/* FITUR 1: 4 KARTU RINGKASAN STATISTIK EKSEKUTIF */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+            <Users className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold text-slate-500 uppercase">Total Peserta Ujian</p>
+            <p className="text-xl font-extrabold text-slate-800">{executiveStats.totalStudents} Siswa</p>
+            <p className="text-[11px] text-slate-400">{executiveStats.totalTeachers} Guru / Pengawas</p>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+            <BookOpen className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold text-slate-500 uppercase">Paket Soal & Jadwal</p>
+            <p className="text-xl font-extrabold text-slate-800">{executiveStats.totalExams} Paket Soal</p>
+            <p className="text-[11px] text-slate-400">{executiveStats.totalSchedules} Hari Terjadwal</p>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold text-slate-500 uppercase">Ujian Dihentikan</p>
+            <p className="text-xl font-extrabold text-rose-600">{executiveStats.terminatedCount} Kasus</p>
+            <p className="text-[11px] text-slate-400">Pelanggaran batas 3x keluar</p>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+            <TrendingUp className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold text-slate-500 uppercase">Rata-Rata Nilai Global</p>
+            <p className="text-xl font-extrabold text-emerald-700">{executiveStats.avgScore}</p>
+            <p className="text-[11px] text-slate-400">Dari {executiveStats.totalSubmissions} lembar masuk</p>
+          </div>
+        </div>
+      </div>
+
+      {/* NAVIGASI TAB */}
       <div className="flex overflow-x-auto gap-2 pb-1">
         <TabButton
           active={tab === 'schedules'}
@@ -301,7 +432,13 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
           active={tab === 'grades'}
           onClick={() => setTab('grades')}
           icon={<Award className="w-4 h-4" />}
-          label={`Lihat Nilai (${submissions.length})`}
+          label={`Lihat Nilai & Analisis (${submissions.length})`}
+        />
+        <TabButton
+          active={tab === 'berita_acara'}
+          onClick={() => setTab('berita_acara')}
+          icon={<FileText className="w-4 h-4" />}
+          label="Berita Acara & Absensi"
         />
       </div>
 
@@ -626,14 +763,14 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
         </div>
       )}
 
-      {/* TAB 4: LIHAT NILAI & CETAK PDF (WAJIB PILIH KELAS TERLEBIH DAHULU) */}
+      {/* TAB 4: LIHAT NILAI, ANALISIS CAPAIAN & CETAK PDF (WAJIB PILIH KELAS TERLEBIH DAHULU) */}
       {tab === 'grades' && (
         <div className="space-y-4">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-bold text-slate-800 text-sm">Rekap Nilai Seluruh Mata Pelajaran</h2>
-                <p className="text-xs text-slate-500">Pilih kelas terlebih dahulu untuk menampilkan rekap nilai siswa.</p>
+                <h2 className="font-bold text-slate-800 text-sm">Rekap & Analisis Nilai Seluruh Mata Pelajaran</h2>
+                <p className="text-xs text-slate-500">Pilih kelas terlebih dahulu untuk menampilkan rekap nilai & analisis ketuntasan siswa.</p>
               </div>
               {isGradeClassSelected && (
                 <div className="flex flex-wrap gap-2">
@@ -657,7 +794,7 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">
                   1. Pilih Kelas Tujuan (Wajib)
@@ -709,6 +846,25 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
                   )}
                 </select>
               </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  3. Standar KKM Ketuntasan
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  disabled={!isGradeClassSelected}
+                  value={kkmThreshold}
+                  onChange={(e) => setKkmThreshold(Number(e.target.value) || 0)}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold ${
+                    !isGradeClassSelected
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                      : 'border-slate-300 text-indigo-700 bg-white'
+                  }`}
+                />
+              </div>
             </div>
           </div>
 
@@ -721,69 +877,138 @@ export default function PrincipalDashboard({ currentUser, users, exams, submissi
                 Silakan Pilih Kelas Terlebih Dahulu
               </h3>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Klik dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> di atas untuk memuat daftar nilai siswa kelas tersebut.
+                Klik dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> di atas untuk memuat analisis capaian dan daftar nilai siswa kelas tersebut.
               </p>
             </div>
           ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
-                    <tr>
-                      <th className="px-4 py-3">Siswa & No. Peserta</th>
-                      <th className="px-4 py-3">Kelas</th>
-                      <th className="px-4 py-3">Mata Pelajaran & Ujian</th>
-                      <th className="px-4 py-3">Skor Auto / Esai</th>
-                      <th className="px-4 py-3">Nilai Akhir</th>
-                      <th className="px-4 py-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredGradeSubmissions.map((sub) => {
-                      const stu = users.find((u) => u.id === sub.student_id);
-                      const ex = exams.find((e) => e.id === sub.exam_id);
-                      return (
-                        <tr key={sub.id} className="hover:bg-slate-50">
-                          <td className="px-4 py-3.5">
-                            <p className="font-bold text-slate-800">{stu?.name || '-'}</p>
-                            <p className="text-[11px] text-slate-500">No. Peserta: {stu?.exam_number || stu?.username || '-'}</p>
-                          </td>
-                          <td className="px-4 py-3.5 text-xs font-bold text-slate-700">{stu?.class_name || '-'}</td>
-                          <td className="px-4 py-3.5">
-                            <span className="text-[11px] font-bold text-indigo-600 uppercase block">{ex?.subject}</span>
-                            <span className="text-slate-700 text-xs">{ex?.title}</span>
-                          </td>
-                          <td className="px-4 py-3.5 text-xs">
-                            Auto: <b>{sub.pg_score}</b> | Esai: <b>{sub.essay_score}</b>
-                          </td>
-                          <td className="px-4 py-3.5 font-extrabold text-indigo-700 text-base">{sub.total_score}</td>
-                          <td className="px-4 py-3.5">
-                            {sub.is_essay_graded ? (
-                              <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-bold">
-                                Final
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full text-[11px] font-bold">
-                                Sementara
-                              </span>
-                            )}
+            <>
+              {/* FITUR 3: RINGKASAN ANALISIS NILAI PER KELAS / MAPEL */}
+              {filteredGradeSubmissions.length > 0 && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="bg-white p-4 rounded-2xl border border-indigo-200 shadow-xs">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase block">Rata-Rata Nilai</span>
+                    <span className="text-2xl font-extrabold text-indigo-700 mt-0.5 block">
+                      {gradeAnalysis.avg}
+                    </span>
+                    <span className="text-[11px] text-slate-400">Dari {gradeAnalysis.count} nilai siswa</span>
+                  </div>
+
+                  <div className="bg-white p-4 rounded-2xl border border-emerald-200 shadow-xs">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase block">Nilai Tertinggi</span>
+                    <span className="text-2xl font-extrabold text-emerald-700 mt-0.5 block">
+                      {gradeAnalysis.highest}
+                    </span>
+                    <span className="text-[11px] text-slate-400">Skor puncak kelas</span>
+                  </div>
+
+                  <div className="bg-white p-4 rounded-2xl border border-amber-200 shadow-xs">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase block">Nilai Terendah</span>
+                    <span className="text-2xl font-extrabold text-amber-700 mt-0.5 block">
+                      {gradeAnalysis.lowest}
+                    </span>
+                    <span className="text-[11px] text-slate-400">Perlu perhatian khusus</span>
+                  </div>
+
+                  <div className="bg-white p-4 rounded-2xl border border-sky-200 shadow-xs">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-sky-600" />
+                      <span>Ketuntasan (KKM {kkmThreshold})</span>
+                    </span>
+                    <span className="text-2xl font-extrabold text-sky-700 mt-0.5 block">
+                      {gradeAnalysis.passRate}%
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      {gradeAnalysis.passedCount} dari {gradeAnalysis.count} Tuntas
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
+                      <tr>
+                        <th className="px-4 py-3">Siswa & No. Peserta</th>
+                        <th className="px-4 py-3">Kelas</th>
+                        <th className="px-4 py-3">Mata Pelajaran & Ujian</th>
+                        <th className="px-4 py-3">Skor Auto / Esai</th>
+                        <th className="px-4 py-3">Nilai Akhir</th>
+                        <th className="px-4 py-3">Ketuntasan</th>
+                        <th className="px-4 py-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredGradeSubmissions.map((sub) => {
+                        const stu = users.find((u) => u.id === sub.student_id);
+                        const ex = exams.find((e) => e.id === sub.exam_id);
+                        const isPassed = (Number(sub.total_score) || 0) >= Number(kkmThreshold || 0);
+                        return (
+                          <tr key={sub.id} className="hover:bg-slate-50">
+                            <td className="px-4 py-3.5">
+                              <p className="font-bold text-slate-800">{stu?.name || '-'}</p>
+                              <p className="text-[11px] text-slate-500">No. Peserta: {stu?.exam_number || stu?.username || '-'}</p>
+                            </td>
+                            <td className="px-4 py-3.5 text-xs font-bold text-slate-700">{stu?.class_name || '-'}</td>
+                            <td className="px-4 py-3.5">
+                              <span className="text-[11px] font-bold text-indigo-600 uppercase block">{ex?.subject}</span>
+                              <span className="text-slate-700 text-xs">{ex?.title}</span>
+                            </td>
+                            <td className="px-4 py-3.5 text-xs">
+                              Auto: <b>{sub.pg_score}</b> | Esai: <b>{sub.essay_score}</b>
+                            </td>
+                            <td className="px-4 py-3.5 font-extrabold text-indigo-700 text-base">{sub.total_score}</td>
+                            <td className="px-4 py-3.5">
+                              {isPassed ? (
+                                <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[11px] font-bold">
+                                  Tuntas
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded-full text-[11px] font-bold">
+                                  Remidi
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              {sub.is_essay_graded ? (
+                                <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 rounded-full text-[11px] font-bold">
+                                  Final
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full text-[11px] font-bold">
+                                  Sementara
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredGradeSubmissions.length === 0 && (
+                        <tr>
+                          <td colSpan="7" className="text-center py-8 text-slate-400">
+                            Tidak ada data nilai ujian pada kelas <b>{gradeClassFilter}</b> dengan filter yang dipilih.
                           </td>
                         </tr>
-                      );
-                    })}
-                    {filteredGradeSubmissions.length === 0 && (
-                      <tr>
-                        <td colSpan="6" className="text-center py-8 text-slate-400">
-                          Tidak ada data nilai ujian pada kelas <b>{gradeClassFilter}</b> dengan filter yang dipilih.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
+            </>
           )}
         </div>
+      )}
+
+      {/* TAB 5: BERITA ACARA & ABSENSI PESERTA */}
+      {tab === 'berita_acara' && (
+        <BeritaAcaraAttendancePanel
+          exams={exams}
+          users={users}
+          submissions={submissions}
+          schedules={schedules}
+          defaultProctorName={currentUser?.name || 'Kepala Madrasah'}
+          showToast={showToast}
+        />
       )}
     </div>
   );
