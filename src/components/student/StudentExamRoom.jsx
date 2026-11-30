@@ -4,7 +4,7 @@ import {
   Maximize, Clock, CheckSquare, AlertTriangle
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { calculateAutoQuestionScore, getPGCorrectAnswers } from '../../utils/examHelpers';
+import { getPGCorrectAnswers, calculateExamScores } from '../../utils/examHelpers';
 import StudentQuestionAudioPlayer from '../common/StudentQuestionAudioPlayer';
 import LineMatchingCanvas from './LineMatchingCanvas';
 import MathText from '../common/MathText';
@@ -229,7 +229,6 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
     hasUnsyncedChangesRef.current = true;
     setSaveStatus('saving');
 
-    // Simpan instan ke localStorage perangkat siswa (0 Disk IO Supabase)
     try {
       localStorage.setItem(
         `ujianguard_backup_${exam.id}_${student.id}`,
@@ -237,7 +236,6 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
       );
     } catch (e) {}
 
-    // Kumpulkan klik cepat siswa dalam jendela 4.5 detik menjadi 1x tulis database
     if (saveDebounceRef.current) clearTimeout(saveDebounceRef.current);
     saveDebounceRef.current = setTimeout(() => {
       hasUnsyncedChangesRef.current = false;
@@ -300,6 +298,7 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
       setFinalReport({
         ...payloadToSend,
         hasEssay: (exam.questions || []).some((q) => q.type === 'ESAI'),
+        hasAuto: (exam.questions || []).some((q) => q.type !== 'ESAI'),
       });
     } catch (err) {
       setSubmitting(false);
@@ -317,42 +316,17 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
       if (document.fullscreenElement) await document.exitFullscreen();
     } catch (e) {}
 
-    // Normalisasi seluruh soal ke skala maksimal 100
-    const rawQuestions = exam.questions || [];
-    const essayQs = rawQuestions.filter((q) => q.type === 'ESAI');
-    const autoQs = rawQuestions.filter((q) => q.type !== 'ESAI');
-    const hasEssay = essayQs.length > 0;
-
-    const totalEssayPoints = essayQs.reduce((sum, q) => sum + (Number(q.points) || 0), 0);
-    const remainingForAuto = Math.max(0, 100 - totalEssayPoints);
-
-    const totalAutoCents = Math.round(remainingForAuto * 100);
-    const baseCents = autoQs.length > 0 ? Math.floor(totalAutoCents / autoQs.length) : 0;
-    const remainderCents = autoQs.length > 0 ? totalAutoCents % autoQs.length : 0;
-
-    let autoIdx = 0;
-    let autoEarned = 0;
-
-    rawQuestions.forEach((q) => {
-      if (q.type !== 'ESAI') {
-        const ptsCents = baseCents + (autoIdx < remainderCents ? 1 : 0);
-        autoIdx += 1;
-        const normalizedQ = { ...q, points: Number((ptsCents / 100).toFixed(2)) };
-        autoEarned += calculateAutoQuestionScore(normalizedQ, answersRef.current[q.id]);
-      }
-    });
-
-    const cappedAutoScore = Number(Math.min(100, autoEarned).toFixed(2));
-    const initialScore = Math.min(100, Math.round(cappedAutoScore));
+    // Hitung nilai objektif skala 100 menggunakan fungsi pusat
+    const scoreResult = calculateExamScores(exam.questions || [], answersRef.current, {}, false);
 
     const payload = {
       exam_id: exam.id,
       student_id: student.id,
       answers: answersRef.current,
-      pg_score: cappedAutoScore,
+      pg_score: scoreResult.pgScore,
       essay_score: 0,
-      total_score: initialScore,
-      is_essay_graded: !hasEssay,
+      total_score: scoreResult.totalScore,
+      is_essay_graded: !scoreResult.hasEssay,
       status: forcedReason ? 'terminated' : 'completed',
       termination_reason: forcedReason,
       violations: latestViolations,
@@ -539,12 +513,18 @@ export default function StudentExamRoom({ exam, student, onFinish, showToast }) 
 
             <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center">
               <span className="text-xs font-bold uppercase text-slate-500">
-                {finalReport.hasEssay ? 'Nilai Sementara (Koreksi Otomatis)' : 'Nilai Akhir Anda'}
+                {finalReport.hasEssay
+                  ? finalReport.hasAuto
+                    ? 'Nilai Sementara (Objektif Skala 100)'
+                    : 'Menunggu Koreksi Esai Guru'
+                  : 'Nilai Akhir Anda'}
               </span>
               <p className="text-4xl font-extrabold text-indigo-700 mt-1">{finalReport.total_score}</p>
               {finalReport.hasEssay && (
-                <p className="text-[11px] text-amber-700 font-semibold mt-1">
-                  *Soal esai akan diperiksa manual oleh Guru.
+                <p className="text-[11px] text-amber-700 font-semibold mt-1.5 leading-relaxed">
+                  {finalReport.hasAuto
+                    ? '*Nilai di atas adalah nilai murni soal objektif (skala 100). Nilai akhir akan digabung setelah esai diperiksa Guru (60% Objektif + 40% Esai).'
+                    : '*Seluruh soal pada ujian ini berbentuk Esai dan akan dinilai langsung oleh Guru.'}
                 </p>
               )}
             </div>
