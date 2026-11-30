@@ -3,7 +3,7 @@ import * as XLSX from 'xlsx';
 import {
   FileSpreadsheet, CheckSquare, Trash2, RefreshCw,
   Eye, CheckCircle2, XCircle, AlertTriangle, BarChart3,
-  Users, Filter, MessageSquare, Save, HelpCircle, UserX
+  Users, Filter, MessageSquare, Save, HelpCircle, UserX, Edit3
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { calculateAutoQuestionScore } from '../../utils/examHelpers';
@@ -41,6 +41,11 @@ export default function GradesAndCorrectionPanel({
   const [onlyWrongToggle, setOnlyWrongToggle] = useState(false);
   const [teacherNoteInput, setTeacherNoteInput] = useState('');
   const [savingNote, setSavingNote] = useState(false);
+
+  // State Ralat Kunci Jawaban & Hitung Ulang Massal
+  const [editingKeyQId, setEditingKeyQId] = useState(null);
+  const [draftAnswerKey, setDraftAnswerKey] = useState('');
+  const [recalculatingKey, setRecalculatingKey] = useState(false);
 
   // Helper mengambil objek exam beserta array questions secara on-demand
   const getFullExam = async (examId) => {
@@ -161,8 +166,126 @@ export default function GradesAndCorrectionPanel({
     }
     const student = users.find((u) => u.id === sub.student_id);
     setOnlyWrongToggle(false);
+    setEditingKeyQId(null);
+    setDraftAnswerKey('');
     setTeacherNoteInput(sub.teacher_note || '');
     setDetailModalData({ sub, exam: fullExam, student });
+  };
+
+  // Simpan Ralat Kunci Jawaban & Hitung Ulang Nilai Massal Satu Paket Ujian
+  const handleSaveCorrectedAnswerKey = async (questionId) => {
+    if (!detailModalData || recalculatingKey || !draftAnswerKey) return;
+    const targetExam = detailModalData.exam;
+    const currentQuestions = targetExam.questions || [];
+
+    const targetQuestion = currentQuestions.find((q) => q.id === questionId);
+    if (!targetQuestion || targetQuestion.correctAnswer === draftAnswerKey) {
+      setEditingKeyQId(null);
+      return;
+    }
+
+    setRecalculatingKey(true);
+    try {
+      // 1. Buat array questions baru dengan kunci jawaban yang telah diralat
+      const updatedQuestions = currentQuestions.map((q) =>
+        q.id === questionId ? { ...q, correctAnswer: draftAnswerKey } : q
+      );
+
+      // 2. Simpan perubahan kunci jawaban ke tabel exams
+      const { error: examUpdateErr } = await supabase
+        .from('exams')
+        .update({ questions: updatedQuestions })
+        .eq('id', targetExam.id);
+
+      if (examUpdateErr) {
+        showToast(`Gagal memperbarui kunci soal: ${examUpdateErr.message}`, 'error');
+        return;
+      }
+
+      // 3. Ambil seluruh submissions milik paket ujian ini saja (hemat egress)
+      const { data: examSubs, error: subsFetchErr } = await supabase
+        .from('submissions')
+        .select('id, answers, pg_score, essay_score, total_score')
+        .eq('exam_id', targetExam.id);
+
+      if (subsFetchErr) {
+        showToast(`Kunci soal tersimpan, namun gagal menarik data nilai siswa: ${subsFetchErr.message}`, 'error');
+        return;
+      }
+
+      // 4. Hitung ulang skor otomatis (non-esai) di memori browser
+      const autoQuestions = updatedQuestions.filter((q) => q.type !== 'ESAI');
+      const maxAutoPoints = autoQuestions.reduce((acc, q) => acc + (Number(q.points) || 0), 0);
+      const maxAllPoints = updatedQuestions.reduce((acc, q) => acc + (Number(q.points) || 0), 0);
+
+      let changedCount = 0;
+      let updatedActiveSub = detailModalData.sub;
+      const updatePromises = [];
+
+      (examSubs || []).forEach((s) => {
+        let earnedAutoPoints = 0;
+        autoQuestions.forEach((q) => {
+          earnedAutoPoints += calculateAutoQuestionScore(q, s.answers?.[q.id]);
+        });
+
+        // Hitung skala 0-100 yang konsisten dengan proporsi bobot auto vs total poin paket soal
+        const newPgScore =
+          maxAllPoints > 0
+            ? Math.round((earnedAutoPoints / maxAllPoints) * 100)
+            : maxAutoPoints > 0
+            ? Math.round((earnedAutoPoints / maxAutoPoints) * 100)
+            : 0;
+
+        const existingEssayScore = Number(s.essay_score) || 0;
+        const newTotalScore = Math.min(100, newPgScore + existingEssayScore);
+
+        if (s.id === detailModalData.sub.id) {
+          updatedActiveSub = {
+            ...detailModalData.sub,
+            pg_score: newPgScore,
+            total_score: newTotalScore,
+          };
+        }
+
+        // Hanya kirim update ke Supabase jika angka pg_score atau total_score benar-benar berubah
+        if (Number(s.pg_score) !== newPgScore || Number(s.total_score) !== newTotalScore) {
+          changedCount += 1;
+          updatePromises.push(
+            supabase
+              .from('submissions')
+              .update({ pg_score: newPgScore, total_score: newTotalScore })
+              .eq('id', s.id)
+          );
+        }
+      });
+
+      if (updatePromises.length > 0) {
+        await Promise.all(updatePromises);
+      }
+
+      // 5. Perbarui cache lokal & state modal agar UI langsung berubah seketika
+      const updatedExamObj = { ...targetExam, questions: updatedQuestions };
+      setFullExamsCache((prev) => ({ ...prev, [targetExam.id]: updatedExamObj }));
+      setDetailModalData((prev) =>
+        prev
+          ? {
+              ...prev,
+              exam: updatedExamObj,
+              sub: updatedActiveSub,
+            }
+          : null
+      );
+
+      setEditingKeyQId(null);
+      setDraftAnswerKey('');
+      showToast(
+        `Kunci berhasil diralat ke "${draftAnswerKey}"! Nilai ${changedCount} dari ${(examSubs || []).length} siswa otomatis diperbarui.`
+      );
+
+      if (refreshData) await refreshData();
+    } finally {
+      setRecalculatingKey(false);
+    }
   };
 
   // Simpan Catatan Guru
@@ -676,7 +799,7 @@ export default function GradesAndCorrectionPanel({
                                   <Eye className="w-4 h-4" />
                                 </button>
                                 <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 bg-slate-800 text-white text-[11px] font-semibold rounded-md shadow-lg whitespace-nowrap z-30">
-                                  Detail Jawaban
+                                  Detail Jawaban & Ralat Kunci
                                   <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800" />
                                 </span>
                               </div>
@@ -809,7 +932,7 @@ export default function GradesAndCorrectionPanel({
         </div>
       )}
 
-      {/* MODAL DETAIL JAWABAN PER ORANGAN (MENAMPILKAN SELURUH SOAL BENAR & SALAH) */}
+      {/* MODAL DETAIL JAWABAN PER ORANGAN & RALAT KUNCI MASSAL */}
       {detailModalData && (
         <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white w-full max-w-4xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
@@ -918,6 +1041,8 @@ export default function GradesAndCorrectionPanel({
                       const isPartial = evalInfo.status === 'PARTIAL';
                       const isWrong = evalInfo.status === 'WRONG';
                       const isEssay = q.type === 'ESAI';
+                      const canQuickEditKey = q.type === 'PG' || (q.type === 'BS' && !Array.isArray(q.statements));
+                      const isEditingThisKey = editingKeyQId === q.id;
 
                       const cardBorder = isCorrect
                         ? 'border-emerald-300 bg-emerald-50/30'
@@ -929,9 +1054,9 @@ export default function GradesAndCorrectionPanel({
 
                       return (
                         <div key={q.id} className={`p-4 rounded-2xl border-2 space-y-3 ${cardBorder}`}>
-                          {/* Header Nomor & Status Soal */}
+                          {/* Header Nomor, Status Soal & Tombol Ralat Kunci di Pojok Kanan Atas */}
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="w-7 h-7 rounded-lg bg-slate-800 text-white text-xs font-bold flex items-center justify-center">
                                 {idx + 1}
                               </span>
@@ -962,7 +1087,81 @@ export default function GradesAndCorrectionPanel({
                                 </span>
                               )}
                             </div>
+
+                            {/* TOMBOL RALAT KUNCI JAWABAN DI POJOK KANAN ATAS KARTU SOAL */}
+                            {canQuickEditKey && (
+                              <button
+                                type="button"
+                                disabled={recalculatingKey}
+                                onClick={() => {
+                                  if (isEditingThisKey) {
+                                    setEditingKeyQId(null);
+                                    setDraftAnswerKey('');
+                                  } else {
+                                    setEditingKeyQId(q.id);
+                                    setDraftAnswerKey(q.correctAnswer || '');
+                                  }
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 border transition ${
+                                  isEditingThisKey
+                                    ? 'bg-slate-200 text-slate-700 border-slate-300'
+                                    : 'bg-white hover:bg-amber-50 text-amber-700 border-amber-300 shadow-2xs'
+                                }`}
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>{isEditingThisKey ? 'Batal Ralat' : 'Ralat Kunci'}</span>
+                              </button>
+                            )}
                           </div>
+
+                          {/* PANEL PILIH KUNCI BARU & HITUNG ULANG MASSAL */}
+                          {isEditingThisKey && (
+                            <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl flex flex-wrap items-center justify-between gap-2.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-extrabold text-amber-950">
+                                  Pilih Kunci Baru (Saat ini: {q.correctAnswer || '-'}):
+                                </span>
+                                <div className="inline-flex items-center gap-1">
+                                  {(q.type === 'PG' ? ['A', 'B', 'C', 'D'] : ['Benar', 'Salah']).map((optKey) => (
+                                    <button
+                                      key={optKey}
+                                      type="button"
+                                      onClick={() => setDraftAnswerKey(optKey)}
+                                      className={`px-3 py-1 rounded-lg text-xs font-extrabold border transition ${
+                                        draftAnswerKey === optKey
+                                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                                      }`}
+                                    >
+                                      {optKey}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={
+                                  recalculatingKey ||
+                                  !draftAnswerKey ||
+                                  draftAnswerKey === q.correctAnswer
+                                }
+                                onClick={() => handleSaveCorrectedAnswerKey(q.id)}
+                                className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white text-xs font-bold rounded-lg inline-flex items-center gap-1.5 shadow-xs transition"
+                              >
+                                {recalculatingKey ? (
+                                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Save className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {recalculatingKey
+                                    ? 'Menghitung Ulang...'
+                                    : 'Simpan & Hitung Ulang Semua Siswa'}
+                                </span>
+                              </button>
+                            </div>
+                          )}
 
                           {/* Teks Pertanyaan */}
                           <div className="text-sm text-slate-800 font-medium leading-relaxed">
