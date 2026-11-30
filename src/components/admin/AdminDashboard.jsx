@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import {
   Users, Calendar, KeyRound, RotateCcw, Award, FileText, Activity,
   UserPlus, FileSpreadsheet, Download, Upload, Camera, Trash2,
-  Printer, RefreshCw, Copy, CreditCard, Edit3, Settings, Plus, UserCheck
+  Printer, RefreshCw, Copy, CreditCard, Edit3, Settings, Plus, UserCheck,
+  BookOpen, AlertTriangle, TrendingUp
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { compressPhotoFile } from '../../utils/mediaUpload';
@@ -26,6 +27,34 @@ export default function AdminDashboard({
   showToast,
 }) {
   const [tab, setTab] = useState('users'); // users | schedules | tokens | retakes | grades | live | berita_acara
+
+  // Ringkasan Statistik Cepat Admin (KPI Cards)
+  const adminStats = useMemo(() => {
+    const totalStudents = users.filter((u) => u.role === 'siswa').length;
+    const totalStaff = users.filter((u) => u.role !== 'siswa').length;
+    const totalExams = exams.length;
+    const totalSchedules = schedules.length;
+    const terminatedCount = submissions.filter((s) => s.status === 'terminated').length;
+    const retakeAllowedCount = submissions.filter((s) => s.allow_retake).length;
+    const validScores = submissions
+      .map((s) => Number(s.total_score))
+      .filter((n) => Number.isFinite(n));
+    const avgScore =
+      validScores.length > 0
+        ? (validScores.reduce((acc, v) => acc + v, 0) / validScores.length).toFixed(1)
+        : '0.0';
+
+    return {
+      totalStudents,
+      totalStaff,
+      totalExams,
+      totalSchedules,
+      terminatedCount,
+      retakeAllowedCount,
+      totalSubmissions: submissions.length,
+      avgScore,
+    };
+  }, [users, exams, schedules, submissions]);
 
   // State Kelola Akun (WAJIB pilih Role terlebih dahulu: '')
   const [form, setForm] = useState({
@@ -1482,6 +1511,54 @@ export default function AdminDashboard({
 
   return (
     <div className="space-y-6">
+      {/* FITUR 1: 4 KARTU RINGKASAN STATISTIK ADMIN */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+            <Users className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold text-slate-500 uppercase">Total Akun Terdaftar</p>
+            <p className="text-xl font-extrabold text-slate-800">{adminStats.totalStudents} Siswa</p>
+            <p className="text-[11px] text-slate-400">{adminStats.totalStaff} Guru / Kepsek / Admin</p>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center shrink-0">
+            <BookOpen className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold text-slate-500 uppercase">Paket Soal & Jadwal</p>
+            <p className="text-xl font-extrabold text-slate-800">{adminStats.totalExams} Paket Soal</p>
+            <p className="text-[11px] text-slate-400">{adminStats.totalSchedules} Hari Ujian Terjadwal</p>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold text-slate-500 uppercase">Pelanggaran & Ulang</p>
+            <p className="text-xl font-extrabold text-rose-600">{adminStats.terminatedCount} Dihentikan</p>
+            <p className="text-[11px] text-slate-400">{adminStats.retakeAllowedCount} Izin Ulang Aktif</p>
+          </div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+            <TrendingUp className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold text-slate-500 uppercase">Nilai Masuk & Rata-Rata</p>
+            <p className="text-xl font-extrabold text-emerald-700">{adminStats.totalSubmissions} Lembar</p>
+            <p className="text-[11px] text-slate-400">Rata-rata global: {adminStats.avgScore}</p>
+          </div>
+        </div>
+      </div>
+
+      {/* NAVIGASI TAB */}
       <div className="flex overflow-x-auto gap-2 pb-1">
         <TabButton active={tab === 'users'} onClick={() => setTab('users')} icon={<Users className="w-4 h-4" />} label={`Kelola Akun (${users.length})`} />
         <TabButton active={tab === 'schedules'} onClick={() => setTab('schedules')} icon={<Calendar className="w-4 h-4" />} label="Jadwal Ujian" />
