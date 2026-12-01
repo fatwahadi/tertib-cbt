@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>startURL</key>
+    <string>https://juara-cbt.vercel.app</string>
+    <key>sendBrowserExamKey</key>
+    <true />
+    <key>browserWindowAllowReload</key>
+    <true />
+    <key>showReloadButton</key>
+    <true />
+    <key>showTaskBar</key>
+    <true />
+    <key>showTime</key>
+    <true />
+    <key>showInputLanguage</key>
+    <false />
+    <key>allowQuit</key>
+    <true />
+    <key>quitURLConfirm</key>
+    <true />
+    <key>hashedQuitPassword</key>
+    <string>8870233080464253057497417867902581803890983590633860367070596071</string>
+    <key>browserViewMode</key>
+    <integer>1</integer>
+    <key>enableBrowserWindowToolbar</key>
+    <false />
+    <key>hideBrowserWindowToolbar</key>
+    <true />
+    <key>allowSwitchToApplications</key>
+    <false />
+    <key>allowFlashFullscreen</key>
+    <false />
+    <key>allowPdfPlugIn</key>
+    <false />
+    <key>enablePrintScreen</key>
+    <false />
+    <key>allowScreenCapture</key>
+    <false />
+    <key>enableRightMouse</key>
+    <false />
+    <key>enableAltTab</key>
+    <false />
+    <key>enableAltF4</key>
+    <false />
+    <key>enableStartMenu</key>
+    <false />
+    <key>enableEsc</key>
+    <false />
+    <key>enableF1</key>
+    <false />
+    <key>enableF2</key>
+    <false />
+    <key>enableF3</key>
+    <false />
+    <key>enableF4</key>
+    <false />
+    <key>enableF5</key>
+    <true />
+    <key>enableF6</key>
+    <false />
+    <key>enableF7</key>
+    <false />
+    <key>enableF8</key>
+    <false />
+    <key>enableF9</key>
+    <false />
+    <key>enableF10</key>
+    <false />
+    <key>enableF11</key>
+    <false />
+    <key>enableF12</key>
+    <false />
+    <key>URLFilterEnable</key>
+    <true />
+    <key>URLFilterEnableContentFilter</key>
+    <false />
+    <key>URLFilterRules</key>
+    <array>
+      <dict>
+        <key>action</key>
+        <integer>1</integer>
+        <key>active</key>
+        <true />
+        <key>expression</key>
+        <string>*juara-cbt.vercel.app*</string>
+        <key>regex</key>
+        <false />
+      </dict>
+      <dict>
+        <key>action</key>
+        <integer>1</integer>
+        <key>active</key>
+        <true />
+        <key>expression</key>
+        <string>*supabase.co*</string>
+        <key>regex</key>
+        <false />
+      </dict>
+    </array>
+  </dict>
+</plist>
