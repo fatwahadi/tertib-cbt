@@ -1,5 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { LogOut, AlertTriangle, CheckCircle2, Eye, ArrowLeftCircle } from 'lucide-react';
+import {
+  LogOut,
+  AlertTriangle,
+  CheckCircle2,
+  Eye,
+  ArrowLeftCircle,
+  ShieldAlert,
+  Download,
+  Smartphone,
+} from 'lucide-react';
 import { supabase } from './lib/supabase';
 import LoginPage from './components/auth/LoginPage';
 import AdminDashboard from './components/admin/AdminDashboard';
@@ -9,18 +18,33 @@ import StudentExamRoom from './components/student/StudentExamRoom';
 import PrincipalDashboard from './components/kepsek/PrincipalDashboard';
 import Footer from './components/common/Footer';
 
+// Link permanen APK resmi MTs Subanul Yaum di GitHub Releases
+const OFFICIAL_APK_DOWNLOAD_URL =
+  'https://github.com/fatwahadi/ujian-juara/releases/latest/download/CBT-MTs-SubanulYaum.apk';
+
+// Deteksi apakah dibuka melalui Aplikasi Native Android UjianGuard
+function checkIsOfficialApp() {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator?.userAgent || '';
+  const hasBridge = typeof window.UjianGuardBridge !== 'undefined';
+  return ua.includes('UjianGuard-MTs-SubanulYaum') || hasBridge;
+}
+
 export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [impersonatorAdmin, setImpersonatorAdmin] = useState(null);
   const [loading, setLoading] = useState(false);
   const [startingExamId, setStartingExamId] = useState(null);
   const [toast, setToast] = useState(null);
+  const [proctorPin, setProctorPin] = useState('202601');
 
   const [users, setUsers] = useState([]);
   const [exams, setExams] = useState([]);
   const [submissions, setSubmissions] = useState([]);
   const [schedules, setSchedules] = useState([]);
   const [activeExam, setActiveExam] = useState(null);
+
+  const isOfficialApp = checkIsOfficialApp();
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -51,9 +75,45 @@ export default function App() {
     }
   }, []);
 
+  // Sinkronisasi Role & PIN Pengawas ke Jembatan Aplikasi Native Android (jika dibuka lewat APK)
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.UjianGuardBridge) {
+      try {
+        // Jika belum login, biarkan mode aman; jika Admin/Guru/Kepsek (atau Admin impersonate), buka kunci APK
+        const effectiveRole = impersonatorAdmin
+          ? impersonatorAdmin.role
+          : currentUser?.role || 'siswa';
+
+        if (typeof window.UjianGuardBridge.setUserRole === 'function') {
+          window.UjianGuardBridge.setUserRole(effectiveRole);
+        }
+        if (proctorPin && typeof window.UjianGuardBridge.setProctorPin === 'function') {
+          window.UjianGuardBridge.setProctorPin(String(proctorPin));
+        }
+      } catch (err) {
+        console.warn('Bridge sync warning:', err);
+      }
+    }
+  }, [currentUser, impersonatorAdmin, proctorPin]);
+
+  // Ambil pengaturan PIN Pengawas dinamis dari Supabase (jika tabel app_settings sudah dibuat)
+  const fetchProctorPinSetting = useCallback(async () => {
+    try {
+      const { data } = await supabase
+        .from('app_settings')
+        .select('setting_value')
+        .eq('setting_key', 'proctor_pin')
+        .maybeSingle();
+
+      if (data?.setting_value) {
+        setProctorPin(String(data.setting_value).trim());
+      }
+    } catch (_err) {
+      // Tetap gunakan fallback '202601' jika tabel belum dibuat
+    }
+  }, []);
+
   // OPTIMASI DISK IO:
-  // 1. Jangan menarik kolom berat (questions JSONB berisi gambar/audio Base64, answers JSONB) untuk seluruh daftar.
-  // 2. Untuk role siswa, filter data hanya untuk kelas & ID siswa yang bersangkutan.
   const fetchAllData = useCallback(async () => {
     if (!currentUser) return;
     setLoading(true);
@@ -111,12 +171,14 @@ export default function App() {
       if (examsRes.data) setExams(examsRes.data);
       if (subsRes.data) setSubmissions(subsRes.data);
       if (schedRes.data) setSchedules(schedRes.data);
+
+      await fetchProctorPinSetting();
     } catch (err) {
       console.error('Error fetching data:', err);
     } finally {
       setLoading(false);
     }
-  }, [currentUser]);
+  }, [currentUser, fetchProctorPinSetting]);
 
   useEffect(() => {
     if (currentUser) {
@@ -124,7 +186,6 @@ export default function App() {
     }
   }, [currentUser, fetchAllData]);
 
-  // Ambil detail questions (termasuk gambar/audio) HANYA untuk 1 ujian yang benar-benar akan dikerjakan siswa
   const handleStartStudentExam = async (examMeta) => {
     if (!examMeta?.id) return;
     if (Array.isArray(examMeta.questions) && examMeta.questions.length > 0) {
@@ -221,6 +282,13 @@ export default function App() {
     localStorage.removeItem('ujianguard_user');
     sessionStorage.removeItem('ujianguard_impersonator_admin');
     sessionStorage.removeItem('ujianguard_impersonated_user');
+
+    // Kembalikan APK ke mode siaga aman setelah logout
+    if (typeof window !== 'undefined' && window.UjianGuardBridge?.setUserRole) {
+      try {
+        window.UjianGuardBridge.setUserRole('siswa');
+      } catch (_e) {}
+    }
   };
 
   const getRoleLabel = (role) => {
@@ -234,6 +302,65 @@ export default function App() {
         {toast && <ToastBanner toast={toast} />}
         <LoginPage onLogin={handleLogin} loading={loading} />
       </>
+    );
+  }
+
+  // GERBANG KEAMANAN: Siswa WAJIB menggunakan Aplikasi Android Resmi (kecuali Admin yang sedang mode pratinjau)
+  if (currentUser.role === 'siswa' && !isOfficialApp && !impersonatorAdmin) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-5">
+        <div className="max-w-md w-full bg-slate-900 border border-rose-500/40 rounded-3xl p-7 shadow-2xl text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center mx-auto text-rose-400">
+            <ShieldAlert className="w-9 h-9" />
+          </div>
+
+          <div className="space-y-2">
+            <span className="inline-block px-3 py-1 rounded-full bg-rose-500/20 text-rose-300 text-xs font-bold tracking-wider uppercase">
+              Akses Browser Ditolak
+            </span>
+            <h1 className="text-xl font-extrabold text-white">
+              Gunakan Aplikasi Resmi Ujian
+            </h1>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              Halo <strong className="text-white">{currentUser.name}</strong>, demi menjaga kejujuran ujian di{' '}
+              <strong className="text-indigo-300">MTs Subanul Yaum</strong>, akun siswa tidak diperbolehkan membuka ujian melalui browser biasa (Chrome/Safari).
+            </p>
+          </div>
+
+          <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-4 text-left text-xs text-slate-300 space-y-2">
+            <p className="font-bold text-white flex items-center gap-1.5">
+              <Smartphone className="w-4 h-4 text-emerald-400" />
+              <span>Langkah Mengikuti Ujian:</span>
+            </p>
+            <ol className="list-decimal list-inside space-y-1 text-slate-300">
+              <li>Unduh aplikasi <strong>CBT MTs Subanul Yaum (.apk)</strong> melalui tombol di bawah.</li>
+              <li>Instal aplikasi di HP Android Anda (izinkan instalasi dari sumber tidak dikenal jika diminta).</li>
+              <li>Buka aplikasi tersebut, klik <strong>Sematkan Layar / Pin</strong>, lalu login kembali.</li>
+            </ol>
+          </div>
+
+          <div className="space-y-2.5 pt-1">
+            <a
+              href={OFFICIAL_APK_DOWNLOAD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-950 transition"
+            >
+              <Download className="w-5 h-5" />
+              <span>Unduh Aplikasi CBT MTs (.APK)</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Keluar / Ganti Akun</span>
+            </button>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -331,6 +458,8 @@ export default function App() {
             exams={exams}
             submissions={submissions}
             schedules={schedules}
+            proctorPin={proctorPin}
+            onUpdateProctorPin={setProctorPin}
             onImpersonateUser={handleImpersonateUser}
             refreshData={fetchAllData}
             showToast={showToast}
