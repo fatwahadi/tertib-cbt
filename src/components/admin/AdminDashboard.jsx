@@ -4,7 +4,7 @@ import {
   Users, Calendar, KeyRound, Award, FileText, Activity,
   UserPlus, FileSpreadsheet, Download, Upload, Camera, Trash2,
   Printer, RefreshCw, Copy, CreditCard, Edit3, Settings, Plus, UserCheck,
-  BookOpen, AlertTriangle, TrendingUp
+  BookOpen, AlertTriangle, TrendingUp, ShieldCheck, Save
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { compressPhotoFile } from '../../utils/mediaUpload';
@@ -27,11 +27,59 @@ export default function AdminDashboard({
   exams,
   submissions,
   schedules = [],
+  proctorPin = '202601',
+  onUpdateProctorPin,
   onImpersonateUser,
   refreshData,
   showToast,
 }) {
   const [tab, setTab] = useState('users'); // users | schedules | tokens | grades | live | berita_acara
+
+  // State Pengaturan PIN Pengawas APK
+  const [pinInput, setPinInput] = useState(proctorPin);
+  const [savingPin, setSavingPin] = useState(false);
+
+  useEffect(() => {
+    if (proctorPin) setPinInput(proctorPin);
+  }, [proctorPin]);
+
+  const handleSaveProctorPin = async (e) => {
+    e.preventDefault();
+    const cleaned = String(pinInput || '').replace(/\D/g, '').trim();
+    if (cleaned.length < 4 || cleaned.length > 8) {
+      showToast('PIN Pengawas wajib berupa 4 hingga 8 digit angka.', 'error');
+      return;
+    }
+
+    setSavingPin(true);
+    try {
+      const { error } = await supabase
+        .from('app_settings')
+        .upsert(
+          {
+            setting_key: 'proctor_pin',
+            setting_value: cleaned,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'setting_key' }
+        );
+
+      if (error) {
+        showToast(`Gagal menyimpan PIN Pengawas: ${error.message}`, 'error');
+      } else {
+        setPinInput(cleaned);
+        if (onUpdateProctorPin) onUpdateProctorPin(cleaned);
+        if (typeof window !== 'undefined' && window.UjianGuardBridge?.setProctorPin) {
+          try {
+            window.UjianGuardBridge.setProctorPin(cleaned);
+          } catch (_e) {}
+        }
+        showToast(`PIN Pengawas APK berhasil diperbarui menjadi "${cleaned}"!`);
+      }
+    } finally {
+      setSavingPin(false);
+    }
+  };
 
   // Ringkasan Statistik Cepat Admin (KPI Cards)
   const adminStats = useMemo(() => {
@@ -211,7 +259,6 @@ export default function AdminDashboard({
 
     setRecalculatingGrades(true);
     try {
-      // 1. Kumpulkan semua exam_id unik dari nilai yang tampil & ambil data soal lengkapnya
       const uniqueExamIds = [...new Set(filteredGradeSubmissions.map((s) => String(s.exam_id)))];
       const examQuestionsMap = {};
 
@@ -231,7 +278,6 @@ export default function AdminDashboard({
         }
       }
 
-      // 2. Hitung ulang tiap submission menggunakan calculateExamScores
       let updatedCount = 0;
       const updatePromises = [];
 
@@ -1592,6 +1638,51 @@ export default function AdminDashboard({
             <p className="text-[11px] text-slate-400">Rata-rata global: {adminStats.avgScore}</p>
           </div>
         </div>
+      </div>
+
+      {/* KARTU PENGATURAN PIN PENGAWAS APLIKASI ANDROID (DINAMIS) */}
+      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-4 sm:p-5 rounded-2xl border border-indigo-800/60 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-amber-400/15 border border-amber-400/30 text-amber-300 flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-bold text-sm sm:text-base text-white">
+                PIN Pengawas Aplikasi Ujian Android (UjianGuard)
+              </h2>
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold">
+                Sinkron Otomatis ke APK
+              </span>
+            </div>
+            <p className="text-xs text-indigo-200 mt-0.5">
+              Digunakan pengawas ruang untuk melepas kunci layar / keluar dari aplikasi ujian pada HP siswa. PIN aktif saat ini:{' '}
+              <strong className="font-mono text-amber-300 tracking-widest text-sm">{proctorPin}</strong>
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleSaveProctorPin} className="flex items-center gap-2 shrink-0">
+          <input
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={8}
+            required
+            placeholder="4-8 digit angka"
+            value={pinInput}
+            onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
+            className="w-36 sm:w-40 px-3.5 py-2.5 rounded-xl bg-white/10 border border-indigo-400/40 text-white placeholder-indigo-300/60 font-mono font-extrabold text-sm tracking-widest text-center focus:outline-none focus:ring-2 focus:ring-amber-400"
+          />
+          <button
+            type="submit"
+            disabled={savingPin}
+            className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-amber-600 text-slate-950 font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-sm transition"
+          >
+            {savingPin ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            <span>{savingPin ? 'Menyimpan...' : 'Simpan PIN'}</span>
+          </button>
+        </form>
       </div>
 
       {/* NAVIGASI TAB (LIVE MONITORING & IZIN ULANG DIGABUNG) */}
