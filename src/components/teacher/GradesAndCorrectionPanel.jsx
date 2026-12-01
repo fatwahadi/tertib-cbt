@@ -3,7 +3,7 @@ import * as XLSX from 'xlsx';
 import {
   FileSpreadsheet, CheckSquare, Trash2, RefreshCw,
   Eye, CheckCircle2, XCircle, AlertTriangle, BarChart3,
-  Users, Filter, MessageSquare, Save, HelpCircle, UserX, Edit3
+  Users, Filter, MessageSquare, Save, HelpCircle, UserX, Edit3, Calculator
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import {
@@ -34,8 +34,9 @@ export default function GradesAndCorrectionPanel({
   const [statusFilter, setStatusFilter] = useState('ALL'); // ALL | PENDING_ESSAY | PASSED | FAILED | NOT_SUBMITTED
   const [kkmValue, setKkmValue] = useState(75);
 
-  // State Hapus Submission
+  // State Hapus Submission & Hitung Ulang Massal
   const [deletingSubId, setDeletingSubId] = useState(null);
+  const [recalculatingAll, setRecalculatingAll] = useState(false);
 
   // Cache paket soal lengkap (dengan array questions) agar tidak fetch berulang ke Supabase
   const [fullExamsCache, setFullExamsCache] = useState({});
@@ -88,6 +89,73 @@ export default function GradesAndCorrectionPanel({
       setLoadingExamDetail(false);
     }
     return localExam || null;
+  };
+
+  // Hitung ulang seluruh nilai pada kelas/mapel aktif menggunakan rumus resmi terbaru
+  const handleRecalculateClassGrades = async () => {
+    if (!isClassSelected || recalculatingAll) return;
+    if (baseFilteredSubmissions.length === 0) {
+      showToast('Tidak ada data nilai pada kelas ini untuk dihitung ulang.', 'error');
+      return;
+    }
+
+    setRecalculatingAll(true);
+    try {
+      const uniqueExamIds = [...new Set(baseFilteredSubmissions.map((s) => s.exam_id).filter(Boolean))];
+      const examMap = {};
+      for (const exId of uniqueExamIds) {
+        const fullEx = await getFullExam(exId);
+        if (fullEx) examMap[exId] = fullEx;
+      }
+
+      let fixedCount = 0;
+      const updatePromises = [];
+
+      for (const sub of baseFilteredSubmissions) {
+        const fullEx = examMap[sub.exam_id];
+        if (!fullEx || !Array.isArray(fullEx.questions)) continue;
+
+        const calc = calculateExamScores(
+          fullEx.questions,
+          sub.answers || {},
+          sub.essay_detail || {},
+          Boolean(sub.is_essay_graded)
+        );
+
+        if (
+          Number(sub.pg_score) !== calc.pgScore ||
+          Number(sub.essay_score) !== calc.essayScore ||
+          Number(sub.total_score) !== calc.totalScore
+        ) {
+          fixedCount += 1;
+          updatePromises.push(
+            supabase
+              .from('submissions')
+              .update({
+                pg_score: calc.pgScore,
+                essay_score: calc.essayScore,
+                total_score: calc.totalScore,
+              })
+              .eq('id', sub.id)
+          );
+        }
+      }
+
+      if (updatePromises.length > 0) {
+        await Promise.all(updatePromises);
+      }
+
+      showToast(
+        fixedCount > 0
+          ? `Berhasil menyinkronkan ulang ${fixedCount} nilai siswa agar 100% akurat!`
+          : 'Seluruh nilai siswa pada kelas ini sudah sesuai perhitungan terbaru.'
+      );
+      if (refreshData) await refreshData();
+    } catch (err) {
+      showToast(`Gagal menghitung ulang nilai: ${err.message}`, 'error');
+    } finally {
+      setRecalculatingAll(false);
+    }
   };
 
   // Daftar kelas yang tersedia (dinormalisasi uppercase)
@@ -231,19 +299,50 @@ export default function GradesAndCorrectionPanel({
     }
   };
 
-  // Buka Modal Detail Per Orangan
+  // Buka Modal Detail Per Orangan + Otomatis Sinkronkan Nilai jika di DB masih nilai lama yang meleset
   const handleOpenStudentDetail = async (sub) => {
     const fullExam = await getFullExam(sub.exam_id);
     if (!fullExam || !Array.isArray(fullExam.questions)) {
       showToast('Gagal memuat daftar butir soal ujian.', 'error');
       return;
     }
+
+    const recalc = calculateExamScores(
+      fullExam.questions,
+      sub.answers || {},
+      sub.essay_detail || {},
+      Boolean(sub.is_essay_graded)
+    );
+
+    let syncedSub = sub;
+    if (
+      Number(sub.pg_score) !== recalc.pgScore ||
+      Number(sub.essay_score) !== recalc.essayScore ||
+      Number(sub.total_score) !== recalc.totalScore
+    ) {
+      syncedSub = {
+        ...sub,
+        pg_score: recalc.pgScore,
+        essay_score: recalc.essayScore,
+        total_score: recalc.totalScore,
+      };
+      await supabase
+        .from('submissions')
+        .update({
+          pg_score: recalc.pgScore,
+          essay_score: recalc.essayScore,
+          total_score: recalc.totalScore,
+        })
+        .eq('id', sub.id);
+      if (refreshData) refreshData();
+    }
+
     const student = users.find((u) => String(u.id) === String(sub.student_id));
     setOnlyWrongToggle(false);
     setEditingKeyQId(null);
     setDraftAnswerKeys([]);
-    setTeacherNoteInput(sub.teacher_note || '');
-    setDetailModalData({ sub, exam: fullExam, student });
+    setTeacherNoteInput(syncedSub.teacher_note || '');
+    setDetailModalData({ sub: syncedSub, exam: fullExam, student });
   };
 
   // Simpan Ralat Kunci Jawaban & Hitung Ulang Nilai Massal Satu Paket Ujian
@@ -586,6 +685,20 @@ export default function GradesAndCorrectionPanel({
                   className="w-12 bg-white border border-slate-300 rounded-lg text-center text-xs font-extrabold text-indigo-700 py-0.5"
                 />
               </div>
+              <button
+                type="button"
+                disabled={recalculatingAll}
+                onClick={handleRecalculateClassGrades}
+                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-sm transition"
+                title="Sinkronkan ulang seluruh skor objektif, esai, dan nilai akhir kelas ini"
+              >
+                {recalculatingAll ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Calculator className="w-4 h-4" />
+                )}
+                <span>{recalculatingAll ? 'Menghitung Ulang...' : 'Hitung Ulang Nilai'}</span>
+              </button>
               <button
                 onClick={exportGradesToExcel}
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-sm transition"
