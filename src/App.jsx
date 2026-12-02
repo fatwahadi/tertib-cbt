@@ -5,9 +5,6 @@ import {
   CheckCircle2,
   Eye,
   ArrowLeftCircle,
-  ShieldAlert,
-  Download,
-  Smartphone,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import LoginPage from './components/auth/LoginPage';
@@ -17,48 +14,6 @@ import StudentDashboard from './components/student/StudentDashboard';
 import StudentExamRoom from './components/student/StudentExamRoom';
 import PrincipalDashboard from './components/kepsek/PrincipalDashboard';
 import Footer from './components/common/Footer';
-
-// Link permanen APK resmi MTs Subanul Yaum di GitHub Releases
-const OFFICIAL_APK_DOWNLOAD_URL =
-  'https://github.com/fatwahadi/ujian-juara/releases/latest/download/CBT-MTsSubanulYaum.apk';
-
-// Deteksi perangkat resmi untuk siswa:
-// 1. APK Native Android UjianGuard (mendukung semua variasi User-Agent & WebView APK)
-// 2. Chromebook (Chrome OS / CrOS)
-// 3. Laptop / PC asli (Windows / macOS / Linux desktop, menolak HP yang memakai mode "Situs Desktop")
-function checkIsOfficialApp() {
-  if (typeof window === 'undefined') return false;
-  const ua = window.navigator?.userAgent || '';
-  const hasBridge =
-    typeof window.UjianGuardBridge !== 'undefined' ||
-    typeof window.AndroidApp !== 'undefined';
-
-  // 1. Aplikasi APK Android resmi (User-Agent UjianGuard / CBT / tanda Android WebView "; wv)")
-  if (
-    hasBridge ||
-    /UjianGuard|CBT-MTs|SubanulYaum|; wv\)/i.test(ua)
-  ) {
-    return true;
-  }
-
-  // 2. Chromebook (Chrome OS)
-  if (ua.includes('CrOS')) {
-    return true;
-  }
-
-  // 3. Laptop / Komputer Desktop asli
-  const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
-  const maxTouchPoints = window.navigator?.maxTouchPoints || 0;
-  const screenWidth = Math.max(window.innerWidth || 0, window.screen?.width || 0);
-  const isDesktopOS = /Windows NT|Macintosh|Mac OS X|Linux x86_64/i.test(ua);
-
-  // Wajib bukan mobile UA, tidak memiliki layar sentuh HP (maxTouchPoints === 0), OS desktop, dan layar lebar
-  if (!isMobileUA && maxTouchPoints === 0 && isDesktopOS && screenWidth >= 900) {
-    return true;
-  }
-
-  return false;
-}
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
@@ -73,8 +28,6 @@ export default function App() {
   const [submissions, setSubmissions] = useState([]);
   const [schedules, setSchedules] = useState([]);
   const [activeExam, setActiveExam] = useState(null);
-
-  const isOfficialApp = checkIsOfficialApp();
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -105,7 +58,7 @@ export default function App() {
     }
   }, []);
 
-  // Sinkronisasi Role & PIN Pengawas ke Jembatan Aplikasi Native Android (jika dibuka lewat APK)
+  // Sinkronisasi Role & PIN Pengawas (opsional jika dibuka lewat APK)
   useEffect(() => {
     if (typeof window !== 'undefined' && window.UjianGuardBridge) {
       try {
@@ -330,68 +283,6 @@ export default function App() {
         {toast && <ToastBanner toast={toast} />}
         <LoginPage onLogin={handleLogin} loading={loading} />
       </>
-    );
-  }
-
-  // GERBANG KEAMANAN:
-  // HP/Tablet wajib menggunakan Aplikasi Android Resmi (.APK).
-  // Laptop (Windows/Mac) & Chromebook (CrOS) otomatis diizinkan lewat browser.
-  if (currentUser.role === 'siswa' && !isOfficialApp && !impersonatorAdmin) {
-    return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-5">
-        <div className="max-w-md w-full bg-slate-900 border border-rose-500/40 rounded-3xl p-7 shadow-2xl text-center space-y-5">
-          <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center mx-auto text-rose-400">
-            <ShieldAlert className="w-9 h-9" />
-          </div>
-
-          <div className="space-y-2">
-            <span className="inline-block px-3 py-1 rounded-full bg-rose-500/20 text-rose-300 text-xs font-bold tracking-wider uppercase">
-              Akses Browser HP Ditolak
-            </span>
-            <h1 className="text-xl font-extrabold text-white">
-              Wajib Menggunakan Aplikasi Ujian Resmi
-            </h1>
-            <p className="text-sm text-slate-300 leading-relaxed">
-              Halo <strong className="text-white">{currentUser.name}</strong>, untuk peserta yang menggunakan HP, ujian{' '}
-              <strong className="text-indigo-300">MTs Subanul Yaum</strong> hanya dapat diakses melalui aplikasi resmi{' '}
-              <strong>CBT MTs Subanul Yaum</strong> (tidak boleh lewat Chrome/browser biasa).
-            </p>
-          </div>
-
-          <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-4 text-left text-xs text-slate-300 space-y-2">
-            <p className="font-bold text-amber-300 flex items-center gap-1.5">
-              <Smartphone className="w-4 h-4 shrink-0" />
-              <span>Langkah Masuk Ujian di HP Android:</span>
-            </p>
-            <ol className="list-decimal list-inside space-y-1 text-slate-300">
-              <li>Klik tombol <strong>Unduh Aplikasi Resmi (.APK)</strong> di bawah.</li>
-              <li>Instal aplikasi <strong>CBT MTs Subanul Yaum</strong> di HP Anda.</li>
-              <li>Buka aplikasinya, klik <strong>Sematkan Layar / Pin</strong>, lalu login kembali.</li>
-            </ol>
-          </div>
-
-          <div className="space-y-2.5 pt-1">
-            <a
-              href={OFFICIAL_APK_DOWNLOAD_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-full py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-950 transition"
-            >
-              <Download className="w-4 h-4" />
-              <span>Unduh Aplikasi Resmi (.APK)</span>
-            </a>
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="w-full py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Keluar / Ganti Akun</span>
-            </button>
-          </div>
-        </div>
-      </div>
     );
   }
 
