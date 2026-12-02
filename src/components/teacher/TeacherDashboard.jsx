@@ -20,10 +20,9 @@ import CloneExamModal from '../shared/CloneExamModal';
 import LiveMonitoringPanel from '../shared/LiveMonitoringPanel';
 import BeritaAcaraAttendancePanel from '../shared/BeritaAcaraAttendancePanel';
 import GradesAndCorrectionPanel from './GradesAndCorrectionPanel';
-import TeacherReportGradebookPanel from '../shared/TeacherReportGradebookPanel';
 
 export default function TeacherDashboard({ currentUser, exams, submissions, users, schedules = [], refreshData, showToast }) {
-  const [tab, setTab] = useState('create'); // create | my_exams | all_schedules | proctor_schedules | live | grades | berita_acara | report_grades
+  const [tab, setTab] = useState('create'); // create | my_exams | all_schedules | proctor_schedules | live | grades | berita_acara
   const [editingExamId, setEditingExamId] = useState(null);
   const [cloningExam, setCloningExam] = useState(null);
   const [examMeta, setExamMeta] = useState({
@@ -904,7 +903,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         <div class="header-kop">
           <img src="${logoUrl}" alt="Logo Sekolah" class="kop-logo" onerror="this.style.display='none'" />
           <div class="kop-text">
-            <h1>SMA IT Rijalul God</h1>
+            <h1>MTs Subanul Yaum</h1>
             <p>Jadwal Tugas Pengawas Ruang Ujian Online</p>
           </div>
         </div>
@@ -975,12 +974,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
           label={`Nilai & Koreksi Esai (${displayedGradesCount})`}
         />
         <TabButton active={tab === 'berita_acara'} onClick={() => setTab('berita_acara')} icon={<FileText className="w-4 h-4" />} label="Berita Acara & Absensi" />
-        <TabButton
-          active={tab === 'report_grades'}
-          onClick={() => setTab('report_grades')}
-          icon={<Calculator className="w-4 h-4" />}
-          label="Buku Nilai Rapor"
-        />
       </div>
 
       {/* TAB 1: BUAT / EDIT PAKET UJIAN */}
@@ -2155,17 +2148,6 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
           submissions={submissions}
           schedules={schedules}
           defaultProctorName={currentUser.name}
-          showToast={showToast}
-        />
-      )}
-
-      {/* TAB 8: BUKU NILAI RAPOR */}
-      {tab === 'report_grades' && (
-        <TeacherReportGradebookPanel
-          currentUser={currentUser}
-          users={users}
-          exams={exams}
-          submissions={submissions}
           showToast={showToast}
         />
       )}
