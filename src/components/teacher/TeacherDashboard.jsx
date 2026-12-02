@@ -20,9 +20,11 @@ import CloneExamModal from '../shared/CloneExamModal';
 import LiveMonitoringPanel from '../shared/LiveMonitoringPanel';
 import BeritaAcaraAttendancePanel from '../shared/BeritaAcaraAttendancePanel';
 import GradesAndCorrectionPanel from './GradesAndCorrectionPanel';
+import TeacherReportGradebookPanel from '../shared/TeacherReportGradebookPanel';
+import HomeroomReportPanel from '../shared/HomeroomReportPanel';
 
 export default function TeacherDashboard({ currentUser, exams, submissions, users, schedules = [], refreshData, showToast }) {
-  const [tab, setTab] = useState('create'); // create | my_exams | all_schedules | proctor_schedules | live | grades | berita_acara
+  const [tab, setTab] = useState('create'); // create | my_exams | all_schedules | proctor_schedules | live | grades | berita_acara | report_grades | homeroom_report
   const [editingExamId, setEditingExamId] = useState(null);
   const [cloningExam, setCloningExam] = useState(null);
   const [examMeta, setExamMeta] = useState({
@@ -543,6 +545,8 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
 
   const myExams = exams.filter((e) => e.teacher_id === currentUser.id || currentUser.role === 'admin');
   const mySubmissions = submissions.filter((s) => myExams.some((e) => e.id === s.exam_id));
+  const [loadedGradesCount, setLoadedGradesCount] = useState(null);
+  const displayedGradesCount = loadedGradesCount !== null ? loadedGradesCount : mySubmissions.length;
 
   // Filter Bank Soal Saya (WAJIB pilih Kelas terlebih dahulu)
   const availableMyExamClasses = [...new Set(myExams.map((e) => e.target_class).filter(Boolean))].sort();
@@ -901,7 +905,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
         <div class="header-kop">
           <img src="${logoUrl}" alt="Logo Sekolah" class="kop-logo" onerror="this.style.display='none'" />
           <div class="kop-text">
-            <h1>MTs Subanul Yaum</h1>
+            <h1>SMA IT Rijalul God</h1>
             <p>Jadwal Tugas Pengawas Ruang Ujian Online</p>
           </div>
         </div>
@@ -969,9 +973,21 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
           active={tab === 'grades'}
           onClick={() => setTab('grades')}
           icon={<Award className="w-4 h-4" />}
-          label={`Nilai & Koreksi Esai (${mySubmissions.length})`}
+          label={`Nilai & Koreksi Esai (${displayedGradesCount})`}
         />
         <TabButton active={tab === 'berita_acara'} onClick={() => setTab('berita_acara')} icon={<FileText className="w-4 h-4" />} label="Berita Acara & Absensi" />
+        <TabButton
+          active={tab === 'report_grades'}
+          onClick={() => setTab('report_grades')}
+          icon={<Calculator className="w-4 h-4" />}
+          label="Buku Nilai Rapor"
+        />
+        <TabButton
+          active={tab === 'homeroom_report'}
+          onClick={() => setTab('homeroom_report')}
+          icon={<Award className="w-4 h-4" />}
+          label="Wali Kelas & Cetak Rapor"
+        />
       </div>
 
       {/* TAB 1: BUAT / EDIT PAKET UJIAN */}
@@ -2134,6 +2150,7 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
           openEssayGradingModal={openEssayGradingModal}
           refreshData={refreshData}
           showToast={showToast}
+          onSubmissionsLoaded={(rows) => setLoadedGradesCount(Array.isArray(rows) ? rows.length : 0)}
         />
       )}
 
@@ -2145,6 +2162,26 @@ export default function TeacherDashboard({ currentUser, exams, submissions, user
           submissions={submissions}
           schedules={schedules}
           defaultProctorName={currentUser.name}
+          showToast={showToast}
+        />
+      )}
+
+      {/* TAB 8: BUKU NILAI RAPOR */}
+      {tab === 'report_grades' && (
+        <TeacherReportGradebookPanel
+          currentUser={currentUser}
+          users={users}
+          exams={exams}
+          submissions={submissions}
+          showToast={showToast}
+        />
+      )}
+
+      {/* TAB 9: PANEL WALI KELAS & CETAK RAPOR */}
+      {tab === 'homeroom_report' && (
+        <HomeroomReportPanel
+          currentUser={currentUser}
+          users={users}
           showToast={showToast}
         />
       )}
