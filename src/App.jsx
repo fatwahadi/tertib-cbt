@@ -23,16 +23,21 @@ const OFFICIAL_APK_DOWNLOAD_URL =
   'https://github.com/fatwahadi/ujian-juara/releases/latest/download/CBT-MTsSubanulYaum.apk';
 
 // Deteksi perangkat resmi untuk siswa:
-// 1. APK Native Android UjianGuard
+// 1. APK Native Android UjianGuard (mendukung semua variasi User-Agent & WebView APK)
 // 2. Chromebook (Chrome OS / CrOS)
 // 3. Laptop / PC asli (Windows / macOS / Linux desktop, menolak HP yang memakai mode "Situs Desktop")
 function checkIsOfficialApp() {
   if (typeof window === 'undefined') return false;
   const ua = window.navigator?.userAgent || '';
-  const hasBridge = typeof window.UjianGuardBridge !== 'undefined';
+  const hasBridge =
+    typeof window.UjianGuardBridge !== 'undefined' ||
+    typeof window.AndroidApp !== 'undefined';
 
-  // 1. Aplikasi APK Android resmi
-  if (ua.includes('UjianGuard-MTs-SubanulYaum') || hasBridge) {
+  // 1. Aplikasi APK Android resmi (User-Agent UjianGuard / CBT / tanda Android WebView "; wv)")
+  if (
+    hasBridge ||
+    /UjianGuard|CBT-MTs|SubanulYaum|; wv\)/i.test(ua)
+  ) {
     return true;
   }
 
