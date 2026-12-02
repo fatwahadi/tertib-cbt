@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import {
   FileSpreadsheet, CheckSquare, Trash2, RefreshCw,
@@ -26,9 +26,13 @@ export default function GradesAndCorrectionPanel({
   // Sub-tab utama: 'list' (Daftar Nilai Siswa) | 'analysis' (Analisis Butir Soal)
   const [subTab, setSubTab] = useState('list');
 
-  // Filter utama: Wajib pilih kelas terlebih dahulu ('') sebelum menampilkan data!
+  // Filter utama: Wajib pilih kelas terlebih dahulu ('') sebelum menarik & menampilkan data!
   const [gradeClassFilter, setGradeClassFilter] = useState('');
   const [gradeSubjectFilter, setGradeSubjectFilter] = useState('ALL');
+
+  // State penampung submissions hasil query on-demand sesuai kelas yang dipilih
+  const [fetchedSubmissions, setFetchedSubmissions] = useState([]);
+  const [loadingSubmissions, setLoadingSubmissions] = useState(false);
 
   // Filter status cepat & KKM
   const [statusFilter, setStatusFilter] = useState('ALL'); // ALL | PENDING_ESSAY | PASSED | FAILED | NOT_SUBMITTED
@@ -54,6 +58,66 @@ export default function GradesAndCorrectionPanel({
   const [recalculatingKey, setRecalculatingKey] = useState(false);
 
   const isClassSelected = Boolean(gradeClassFilter);
+
+  // Tarik submissions langsung dari Supabase khusus untuk kelas & paket soal yang dipilih
+  const fetchClassSubmissionsFromDB = useCallback(async () => {
+    if (!gradeClassFilter) {
+      setFetchedSubmissions([]);
+      return;
+    }
+
+    setLoadingSubmissions(true);
+    try {
+      const classStudentIds = users
+        .filter(
+          (u) =>
+            u.role === 'siswa' &&
+            String(u.class_name || '').trim().toUpperCase() === gradeClassFilter
+        )
+        .map((u) => u.id);
+
+      const relevantExamIds = myExams
+        .filter((e) => {
+          if (gradeSubjectFilter !== 'ALL' && e.subject !== gradeSubjectFilter) return false;
+          const target = String(e.target_class || '').toUpperCase();
+          const tokens = target.split(/[,;/\s]+/).filter(Boolean);
+          return target === gradeClassFilter || tokens.includes(gradeClassFilter);
+        })
+        .map((e) => e.id);
+
+      if (classStudentIds.length === 0 || relevantExamIds.length === 0) {
+        setFetchedSubmissions([]);
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from('submissions')
+        .select(
+          'id, exam_id, student_id, answers, pg_score, essay_score, essay_detail, total_score, is_essay_graded, status, termination_reason, violations, allow_retake, teacher_note, submitted_at'
+        )
+        .in('student_id', classStudentIds)
+        .in('exam_id', relevantExamIds)
+        .order('submitted_at', { ascending: false });
+
+      if (error) {
+        showToast(`Gagal menarik data nilai: ${error.message}`, 'error');
+        setFetchedSubmissions([]);
+      } else {
+        setFetchedSubmissions(data || []);
+      }
+    } finally {
+      setLoadingSubmissions(false);
+    }
+  }, [gradeClassFilter, gradeSubjectFilter, users, myExams, showToast]);
+
+  useEffect(() => {
+    fetchClassSubmissionsFromDB();
+  }, [fetchClassSubmissionsFromDB]);
+
+  // Sumber data aktif: hasil query on-demand (atau fallback ke prop jika masih ada)
+  const activeTeacherSubmissions = isClassSelected
+    ? fetchedSubmissions
+    : mySubmissions;
 
   // Helper mengambil objek exam beserta array questions secara on-demand & ternormalisasi skala 100
   const getFullExam = async (examId) => {
@@ -150,6 +214,7 @@ export default function GradesAndCorrectionPanel({
           ? `Berhasil menyinkronkan ulang ${fixedCount} nilai siswa agar 100% akurat!`
           : 'Seluruh nilai siswa pada kelas ini sudah sesuai perhitungan terbaru.'
       );
+      await fetchClassSubmissionsFromDB();
       if (refreshData) await refreshData();
     } catch (err) {
       showToast(`Gagal menghitung ulang nilai: ${err.message}`, 'error');
@@ -161,10 +226,6 @@ export default function GradesAndCorrectionPanel({
   // Daftar kelas yang tersedia (dinormalisasi uppercase)
   const availableGradeClasses = useMemo(() => {
     const set = new Set();
-    mySubmissions.forEach((s) => {
-      const cls = users.find((u) => String(u.id) === String(s.student_id))?.class_name;
-      if (cls) set.add(String(cls).trim().toUpperCase());
-    });
     myExams.forEach((e) => {
       const raw = String(e.target_class || '').trim().toUpperCase();
       if (!raw) return;
@@ -173,8 +234,13 @@ export default function GradesAndCorrectionPanel({
         if (clean) set.add(clean);
       });
     });
+    if (set.size === 0) {
+      users
+        .filter((u) => u.role === 'siswa' && u.class_name)
+        .forEach((u) => set.add(String(u.class_name).trim().toUpperCase()));
+    }
     return Array.from(set).sort();
-  }, [mySubmissions, myExams, users]);
+  }, [myExams, users]);
 
   // Daftar mapel khusus kelas yang sedang dipilih
   const availableGradeSubjects = useMemo(() => {
@@ -187,19 +253,8 @@ export default function GradesAndCorrectionPanel({
         if (e.subject) set.add(e.subject);
       }
     });
-    mySubmissions.forEach((s) => {
-      const stuCls = String(
-        users.find((u) => String(u.id) === String(s.student_id))?.class_name || ''
-      )
-        .trim()
-        .toUpperCase();
-      if (stuCls === gradeClassFilter) {
-        const ex = exams.find((e) => String(e.id) === String(s.exam_id));
-        if (ex?.subject) set.add(ex.subject);
-      }
-    });
     return Array.from(set).sort();
-  }, [isClassSelected, gradeClassFilter, myExams, mySubmissions, users, exams]);
+  }, [isClassSelected, gradeClassFilter, myExams]);
 
   // Paket ujian yang cocok dengan filter Kelas & Mapel saat ini
   const matchingExams = useMemo(() => {
@@ -216,7 +271,7 @@ export default function GradesAndCorrectionPanel({
   // Filter dasar submission berdasarkan Kelas (wajib dipilih) dan Mata Pelajaran
   const baseFilteredSubmissions = useMemo(() => {
     if (!isClassSelected) return [];
-    return mySubmissions.filter((sub) => {
+    return activeTeacherSubmissions.filter((sub) => {
       const stu = users.find((u) => String(u.id) === String(sub.student_id));
       const ex = exams.find((e) => String(e.id) === String(sub.exam_id));
       const stuCls = String(stu?.class_name || '').trim().toUpperCase();
@@ -224,7 +279,7 @@ export default function GradesAndCorrectionPanel({
       if (gradeSubjectFilter !== 'ALL' && ex?.subject !== gradeSubjectFilter) return false;
       return true;
     });
-  }, [isClassSelected, mySubmissions, users, exams, gradeClassFilter, gradeSubjectFilter]);
+  }, [isClassSelected, activeTeacherSubmissions, users, exams, gradeClassFilter, gradeSubjectFilter]);
 
   // Daftar siswa yang BELUM mengerjakan pada kelas yang dipilih
   const notSubmittedStudents = useMemo(() => {
@@ -334,7 +389,7 @@ export default function GradesAndCorrectionPanel({
           total_score: recalc.totalScore,
         })
         .eq('id', sub.id);
-      if (refreshData) refreshData();
+      await fetchClassSubmissionsFromDB();
     }
 
     const student = users.find((u) => String(u.id) === String(sub.student_id));
@@ -456,7 +511,7 @@ export default function GradesAndCorrectionPanel({
         `Kunci berhasil diralat ke "${newKeysArr.join(', ')}"! Nilai ${changedCount} dari ${(examSubs || []).length} siswa otomatis diperbarui.`
       );
 
-      if (refreshData) await refreshData();
+      await fetchClassSubmissionsFromDB();
     } finally {
       setRecalculatingKey(false);
     }
@@ -481,7 +536,7 @@ export default function GradesAndCorrectionPanel({
         prev ? { ...prev, sub: { ...prev.sub, teacher_note: teacherNoteInput.trim() } } : null
       );
       showToast('Catatan/feedback guru berhasil disimpan!');
-      if (refreshData) await refreshData();
+      await fetchClassSubmissionsFromDB();
     } finally {
       setSavingNote(false);
     }
@@ -609,7 +664,7 @@ export default function GradesAndCorrectionPanel({
         showToast(`Gagal menghapus nilai: ${error.message}`, 'error');
       } else {
         showToast('Data nilai siswa berhasil dihapus.');
-        await refreshData();
+        await fetchClassSubmissionsFromDB();
       }
     } finally {
       setDeletingSubId(null);
@@ -669,7 +724,7 @@ export default function GradesAndCorrectionPanel({
           <div>
             <h2 className="font-bold text-slate-800 text-sm">Rekap Nilai, Evaluasi Jawaban & Koreksi</h2>
             <p className="text-xs text-slate-500">
-              Pilih kelas terlebih dahulu untuk menampilkan rekap nilai (Proporsi Campuran: <b>60% Objektif + 40% Esai</b>).
+              Pilih kelas terlebih dahulu untuk menarik dan menampilkan rekap nilai (Proporsi Campuran: <b>60% Objektif + 40% Esai</b>).
             </p>
           </div>
           {isClassSelected && (
@@ -798,7 +853,14 @@ export default function GradesAndCorrectionPanel({
             Silakan Pilih Kelas Terlebih Dahulu
           </h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Klik dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> di atas untuk melihat daftar nilai, koreksi esai, maupun analisis butir soal kelas tujuan.
+            Klik dropdown <strong>"-- Pilih Kelas Terlebih Dahulu --"</strong> di atas untuk menarik dan menampilkan daftar nilai siswa kelas tujuan.
+          </p>
+        </div>
+      ) : loadingSubmissions ? (
+        <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-2">
+          <RefreshCw className="w-7 h-7 animate-spin text-indigo-600 mx-auto" />
+          <p className="text-xs font-bold text-slate-600">
+            Menarik data nilai Kelas {gradeClassFilter} dari database...
           </p>
         </div>
       ) : (
