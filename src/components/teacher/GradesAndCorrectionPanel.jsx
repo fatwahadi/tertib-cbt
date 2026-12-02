@@ -22,6 +22,7 @@ export default function GradesAndCorrectionPanel({
   openEssayGradingModal,
   refreshData,
   showToast,
+  onSubmissionsLoaded,
 }) {
   // Sub-tab utama: 'list' (Daftar Nilai Siswa) | 'analysis' (Analisis Butir Soal)
   const [subTab, setSubTab] = useState('list');
@@ -63,6 +64,7 @@ export default function GradesAndCorrectionPanel({
   const fetchClassSubmissionsFromDB = useCallback(async () => {
     if (!gradeClassFilter) {
       setFetchedSubmissions([]);
+      if (typeof onSubmissionsLoaded === 'function') onSubmissionsLoaded([]);
       return;
     }
 
@@ -87,6 +89,7 @@ export default function GradesAndCorrectionPanel({
 
       if (classStudentIds.length === 0 || relevantExamIds.length === 0) {
         setFetchedSubmissions([]);
+        if (typeof onSubmissionsLoaded === 'function') onSubmissionsLoaded([]);
         return;
       }
 
@@ -102,13 +105,16 @@ export default function GradesAndCorrectionPanel({
       if (error) {
         showToast(`Gagal menarik data nilai: ${error.message}`, 'error');
         setFetchedSubmissions([]);
+        if (typeof onSubmissionsLoaded === 'function') onSubmissionsLoaded([]);
       } else {
-        setFetchedSubmissions(data || []);
+        const rows = data || [];
+        setFetchedSubmissions(rows);
+        if (typeof onSubmissionsLoaded === 'function') onSubmissionsLoaded(rows);
       }
     } finally {
       setLoadingSubmissions(false);
     }
-  }, [gradeClassFilter, gradeSubjectFilter, users, myExams, showToast]);
+  }, [gradeClassFilter, gradeSubjectFilter, users, myExams, showToast, onSubmissionsLoaded]);
 
   useEffect(() => {
     fetchClassSubmissionsFromDB();
