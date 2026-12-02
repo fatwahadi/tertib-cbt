@@ -81,15 +81,35 @@ export default function AdminDashboard({
     }
   };
 
+  // Ringkasan ringan seluruh submission (tanpa JSON answers/essay_detail) untuk grafik antar kelas & KPI
+  const [lightAllSubmissions, setLightAllSubmissions] = useState([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const { data, error } = await supabase
+        .from('submissions')
+        .select('id, exam_id, student_id, total_score, status, allow_retake');
+      if (!cancelled && !error && data) {
+        setLightAllSubmissions(data);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tab]);
+
   // Ringkasan Statistik Cepat Admin (KPI Cards)
   const adminStats = useMemo(() => {
+    const sourceSubmissions =
+      lightAllSubmissions.length > 0 ? lightAllSubmissions : submissions;
     const totalStudents = users.filter((u) => u.role === 'siswa').length;
     const totalStaff = users.filter((u) => u.role !== 'siswa').length;
     const totalExams = exams.length;
     const totalSchedules = schedules.length;
-    const terminatedCount = submissions.filter((s) => s.status === 'terminated').length;
-    const retakeAllowedCount = submissions.filter((s) => s.allow_retake).length;
-    const validScores = submissions
+    const terminatedCount = sourceSubmissions.filter((s) => s.status === 'terminated').length;
+    const retakeAllowedCount = sourceSubmissions.filter((s) => s.allow_retake).length;
+    const validScores = sourceSubmissions
       .map((s) => Number(s.total_score))
       .filter((n) => Number.isFinite(n));
     const avgScore =
@@ -104,10 +124,10 @@ export default function AdminDashboard({
       totalSchedules,
       terminatedCount,
       retakeAllowedCount,
-      totalSubmissions: submissions.length,
+      totalSubmissions: sourceSubmissions.length,
       avgScore,
     };
-  }, [users, exams, schedules, submissions]);
+  }, [users, exams, schedules, submissions, lightAllSubmissions]);
 
   // State Kelola Akun (WAJIB pilih Role terlebih dahulu: '')
   const [form, setForm] = useState({
@@ -3122,7 +3142,11 @@ export default function AdminDashboard({
             <>
               <GradeAnalyticsPanel
                 filteredSubmissions={filteredGradeSubmissions}
-                allSubmissions={fetchedAdminSubmissions}
+                allSubmissions={
+                  lightAllSubmissions.length > 0
+                    ? lightAllSubmissions
+                    : fetchedAdminSubmissions
+                }
                 users={users}
                 exams={exams}
                 selectedClass={gradeClassFilter}
