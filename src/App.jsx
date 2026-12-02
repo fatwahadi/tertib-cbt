@@ -21,13 +21,15 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [startingExamId, setStartingExamId] = useState(null);
   const [toast, setToast] = useState(null);
-  const [proctorPin, setProctorPin] = useState('202601');
 
   const [users, setUsers] = useState([]);
   const [exams, setExams] = useState([]);
   const [submissions, setSubmissions] = useState([]);
   const [schedules, setSchedules] = useState([]);
   const [activeExam, setActiveExam] = useState(null);
+
+  // PIN Pengawas dinamis (opsional jika masih ada yang membuka lewat APK)
+  const [proctorPin, setProctorPin] = useState('202602');
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -58,44 +60,26 @@ export default function App() {
     }
   }, []);
 
-  // Sinkronisasi Role & PIN Pengawas (opsional jika dibuka lewat APK)
+  // Sinkronkan role & PIN Pengawas ke APK Android native (opsional jika dibuka di dalam APK)
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.UjianGuardBridge) {
-      try {
-        const effectiveRole = impersonatorAdmin
-          ? impersonatorAdmin.role
-          : currentUser?.role || 'siswa';
-
+    try {
+      if (window.UjianGuardBridge) {
+        const activeRole = currentUser ? currentUser.role : 'guest';
         if (typeof window.UjianGuardBridge.setUserRole === 'function') {
-          window.UjianGuardBridge.setUserRole(effectiveRole);
+          window.UjianGuardBridge.setUserRole(activeRole);
         }
-        if (proctorPin && typeof window.UjianGuardBridge.setProctorPin === 'function') {
+        if (typeof window.UjianGuardBridge.setProctorPin === 'function' && proctorPin) {
           window.UjianGuardBridge.setProctorPin(String(proctorPin));
         }
-      } catch (err) {
-        console.warn('Bridge sync warning:', err);
       }
+    } catch (e) {
+      // Abaikan jika dibuka di browser biasa
     }
-  }, [currentUser, impersonatorAdmin, proctorPin]);
-
-  // Ambil pengaturan PIN Pengawas dinamis dari Supabase
-  const fetchProctorPinSetting = useCallback(async () => {
-    try {
-      const { data } = await supabase
-        .from('app_settings')
-        .select('setting_value')
-        .eq('setting_key', 'proctor_pin')
-        .maybeSingle();
-
-      if (data?.setting_value) {
-        setProctorPin(String(data.setting_value).trim());
-      }
-    } catch (_err) {
-      // Tetap gunakan fallback '202601' jika tabel belum dibuat
-    }
-  }, []);
+  }, [currentUser, proctorPin]);
 
   // OPTIMASI DISK IO:
+  // 1. Jangan menarik kolom berat (questions JSONB berisi gambar/audio Base64, answers JSONB) untuk seluruh daftar.
+  // 2. Untuk role siswa, filter data hanya untuk kelas & ID siswa yang bersangkutan.
   const fetchAllData = useCallback(async () => {
     if (!currentUser) return;
     setLoading(true);
@@ -142,25 +126,33 @@ export default function App() {
         .select('*')
         .order('exam_date', { ascending: true });
 
-      const [usersRes, examsRes, subsRes, schedRes] = await Promise.all([
+      const settingsQuery = supabase
+        .from('app_settings')
+        .select('proctor_pin')
+        .limit(1)
+        .maybeSingle();
+
+      const [usersRes, examsRes, subsRes, schedRes, settingsRes] = await Promise.all([
         usersQuery,
         examsQuery,
         subsQuery,
         schedQuery,
+        settingsQuery,
       ]);
 
       if (usersRes.data) setUsers(usersRes.data);
       if (examsRes.data) setExams(examsRes.data);
       if (subsRes.data) setSubmissions(subsRes.data);
       if (schedRes.data) setSchedules(schedRes.data);
-
-      await fetchProctorPinSetting();
+      if (settingsRes?.data?.proctor_pin) {
+        setProctorPin(String(settingsRes.data.proctor_pin).trim());
+      }
     } catch (err) {
       console.error('Error fetching data:', err);
     } finally {
       setLoading(false);
     }
-  }, [currentUser, fetchProctorPinSetting]);
+  }, [currentUser]);
 
   useEffect(() => {
     if (currentUser) {
@@ -168,6 +160,7 @@ export default function App() {
     }
   }, [currentUser, fetchAllData]);
 
+  // Ambil detail questions (termasuk gambar/audio) HANYA untuk 1 ujian yang benar-benar akan dikerjakan siswa
   const handleStartStudentExam = async (examMeta) => {
     if (!examMeta?.id) return;
     if (Array.isArray(examMeta.questions) && examMeta.questions.length > 0) {
@@ -264,12 +257,6 @@ export default function App() {
     localStorage.removeItem('ujianguard_user');
     sessionStorage.removeItem('ujianguard_impersonator_admin');
     sessionStorage.removeItem('ujianguard_impersonated_user');
-
-    if (typeof window !== 'undefined' && window.UjianGuardBridge?.setUserRole) {
-      try {
-        window.UjianGuardBridge.setUserRole('siswa');
-      } catch (_e) {}
-    }
   };
 
   const getRoleLabel = (role) => {
@@ -338,7 +325,7 @@ export default function App() {
           <div className="flex items-center gap-2.5">
             <img src="/logo.png" alt="Logo" className="w-9 h-9 object-contain" />
             <div>
-              <h1 className="font-bold text-base sm:text-lg leading-tight">Ujian Online MTs Subanul Yaum</h1>
+              <h1 className="font-bold text-base sm:text-lg leading-tight">Ujian Online SMA IT Rijalul God</h1>
               <p className="text-[11px] text-indigo-300 uppercase tracking-wider font-semibold">
                 {getRoleLabel(currentUser.role)}
               </p>
@@ -380,8 +367,6 @@ export default function App() {
             exams={exams}
             submissions={submissions}
             schedules={schedules}
-            proctorPin={proctorPin}
-            onUpdateProctorPin={setProctorPin}
             onImpersonateUser={handleImpersonateUser}
             refreshData={fetchAllData}
             showToast={showToast}
