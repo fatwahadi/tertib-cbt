@@ -16,7 +16,7 @@ export default function LoginPage({ onLogin, loading }) {
       <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden">
         <div className="bg-indigo-600 p-6 sm:p-8 text-center text-white">
           <img src="/logo.png" alt="Logo" className="w-20 h-20 object-contain mx-auto mb-4" />
-          <h1 className="text-2xl font-extrabold tracking-tight">Ujian Online SMA IT Rijalul God</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight">Ujian Online MTS SUBANUL YAUM</h1>
           <p className="text-indigo-100 text-sm mt-1">Sistem Ujian Online Berbasis Pengawasan Aktif</p>
         </div>
 
