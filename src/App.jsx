@@ -20,7 +20,7 @@ import Footer from './components/common/Footer';
 
 // Link permanen APK resmi MTs Subanul Yaum di GitHub Releases
 const OFFICIAL_APK_DOWNLOAD_URL =
-  'https://github.com/fatwahadi/ujian-juara/releases/latest/download/CBT-MTs-SubanulYaum.apk';
+  'https://github.com/fatwahadi/ujian-juara/releases/latest/download/CBT-MTsSubanulYaum.apk';
 
 // Deteksi perangkat resmi untuk siswa:
 // 1. APK Native Android UjianGuard
