@@ -1,12 +1,12 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   BookOpen,
-  Users,
   School,
   ClipboardCheck,
   Award,
   Sparkles,
   Download,
+  Upload,
   Printer,
   RefreshCw,
   Plus,
@@ -14,6 +14,10 @@ import {
   CheckCircle2,
   UserCheck,
   Layers,
+  Lock,
+  Unlock,
+  Trophy,
+  Table2,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import {
@@ -21,6 +25,7 @@ import {
   hitungNilaiDanCapaian,
   cariNilaiCbtSiswa,
   exportRowsToExcel,
+  parseExcelFile,
 } from './rdmHelpers';
 
 const P5RA_PREDIKAT = ['BB', 'MB', 'BSH', 'SB'];
@@ -34,6 +39,7 @@ export default function RdmWorkspace({
 }) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const fileInputRef = useRef(null);
 
   // Master & State RDM
   const [madrasah, setMadrasah] = useState({
@@ -55,12 +61,13 @@ export default function RdmWorkspace({
   const [mapelList, setMapelList] = useState([]);
   const [guruMapels, setGuruMapels] = useState([]);
   const [tpList, setTpList] = useState([]);
-  const [nilaiTpMap, setNilaiTpMap] = useState({}); // key: `${tp_id}_${student_id}` -> number
-  const [nilaiAkhirMap, setNilaiAkhirMap] = useState({}); // key: `${guru_mapel_id}_${student_id}` -> obj
-  const [walikelasMap, setWalikelasMap] = useState({}); // key: student_id -> obj
+  const [nilaiTpMap, setNilaiTpMap] = useState({});
+  const [nilaiAkhirMap, setNilaiAkhirMap] = useState({});
+  const [walikelasMap, setWalikelasMap] = useState({});
   const [ekskulList, setEkskulList] = useState([]);
+  const [prestasiList, setPrestasiList] = useState([]);
   const [projekList, setProjekList] = useState([]);
-  const [nilaiP5raMap, setNilaiP5raMap] = useState({}); // key: `${projek_id}_${student_id}` -> obj
+  const [nilaiP5raMap, setNilaiP5raMap] = useState({});
 
   // Penentuan peran & tab aktif
   const isAdmin = currentUser?.role === 'admin';
@@ -139,6 +146,7 @@ export default function RdmWorkspace({
     [myGuruMapels, selectedGmId]
   );
 
+  const isLocked = Boolean(activeGm?.is_locked);
   const [newTp, setNewTp] = useState({ kode_tp: '', deskripsi_tp: '' });
 
   // State Wali Kelas & Cetak Rapor
@@ -152,11 +160,17 @@ export default function RdmWorkspace({
   }, [waliRombelSaya, rombels, selectedWaliRombelId]);
 
   const [selectedPrintStudentId, setSelectedPrintStudentId] = useState('');
+  const [showLeger, setShowLeger] = useState(true);
   const [newEkskul, setNewEkskul] = useState({
     student_id: '',
     nama_ekskul: 'Pramuka',
     predikat: 'Sangat Baik',
     keterangan: 'Aktif mengikuti kegiatan kepramukaan.',
+  });
+  const [newPrestasi, setNewPrestasi] = useState({
+    student_id: '',
+    jenis_prestasi: 'Akademik',
+    keterangan: '',
   });
 
   // State P5RA
@@ -183,6 +197,7 @@ export default function RdmWorkspace({
         naRes,
         wkRes,
         eksRes,
+        prsRes,
         prjRes,
         np5Res,
       ] = await Promise.all([
@@ -197,6 +212,7 @@ export default function RdmWorkspace({
         supabase.from('rdm_nilai_akhir').select('*'),
         supabase.from('rdm_walikelas').select('*'),
         supabase.from('rdm_ekskul').select('*'),
+        supabase.from('rdm_prestasi').select('*'),
         supabase.from('rdm_projek_p5ra').select('*'),
         supabase.from('rdm_nilai_p5ra').select('*'),
       ]);
@@ -232,6 +248,8 @@ export default function RdmWorkspace({
       setWalikelasMap(nextWk);
 
       setEkskulList(eksRes.data || []);
+      setPrestasiList(prsRes.data || []);
+
       const prjs = prjRes.data || [];
       setProjekList(prjs);
       if (prjs.length > 0 && !selectedProjekId) setSelectedProjekId(prjs[0].id);
@@ -271,9 +289,6 @@ export default function RdmWorkspace({
           nis: prof.nis || u.exam_number || '',
           nisn: prof.nisn || '',
           jk: prof.jk || 'L',
-          tempat_lahir: prof.tempat_lahir || '',
-          tanggal_lahir: prof.tanggal_lahir || '',
-          alamat: prof.alamat || '',
         };
       })
       .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
@@ -284,7 +299,7 @@ export default function RdmWorkspace({
     [users]
   );
 
-  // Tarik otomatis akun siswa dari `users` ke `rdm_siswa_profil` & cocokkan rombel jika nama kelas sama
+  // Tarik otomatis akun siswa dari `users` ke `rdm_siswa_profil`
   const handleSyncStudentsFromUsers = async () => {
     setSaving(true);
     try {
@@ -353,7 +368,10 @@ export default function RdmWorkspace({
     setSaving(true);
     try {
       if (newTa.is_active) {
-        await supabase.from('rdm_tahun_ajaran').update({ is_active: false }).neq('id', '00000000-0000-0000-0000-000000000000');
+        await supabase
+          .from('rdm_tahun_ajaran')
+          .update({ is_active: false })
+          .neq('id', '00000000-0000-0000-0000-000000000000');
       }
       const { data, error } = await supabase.from('rdm_tahun_ajaran').insert(newTa).select().single();
       if (error) throw error;
@@ -390,7 +408,7 @@ export default function RdmWorkspace({
     }
   };
 
-  // Update rombel siswa (NISN, NIS, Rombel)
+  // Update NIS, NISN, atau Rombel siswa
   const handleUpdateSiswaProfil = async (student, field, value) => {
     try {
       const existing = siswaProfils.find((p) => String(p.user_id) === String(student.id));
@@ -468,7 +486,7 @@ export default function RdmWorkspace({
     }
   };
 
-  // --- GURU MAPEL: TP, Nilai TP, SAS, Tarik Nilai CBT & Simpan Rekap ---
+  // --- GURU MAPEL: TP, Nilai TP, SAS, Kunci Nilai, Tarik CBT, Import/Export Excel ---
   const activeMapelObj = useMemo(
     () => mapelList.find((m) => m.id === activeGm?.mapel_id) || null,
     [mapelList, activeGm]
@@ -493,9 +511,28 @@ export default function RdmWorkspace({
     [tpList, activeGm]
   );
 
+  const handleToggleLockGm = async () => {
+    if (!activeGm) return;
+    setSaving(true);
+    try {
+      const nextLock = !Boolean(activeGm.is_locked);
+      const { error } = await supabase
+        .from('rdm_guru_mapel')
+        .update({ is_locked: nextLock })
+        .eq('id', activeGm.id);
+      if (error) throw error;
+      await loadRdmData();
+      showToast?.(nextLock ? 'Nilai mata pelajaran dikunci.' : 'Kunci nilai dibuka.');
+    } catch (err) {
+      showToast?.('Gagal mengubah status kunci nilai.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleAddTp = async (e) => {
     e.preventDefault();
-    if (!activeGm?.id || !newTp.deskripsi_tp.trim()) return;
+    if (!activeGm?.id || !newTp.deskripsi_tp.trim() || isLocked) return;
     setSaving(true);
     try {
       const { error } = await supabase.from('rdm_tujuan_pembelajaran').insert({
@@ -516,11 +553,13 @@ export default function RdmWorkspace({
   };
 
   const handleChangeTpScore = (tpId, studentId, rawVal) => {
+    if (isLocked) return;
     const val = rawVal === '' ? '' : Math.max(0, Math.min(100, Number(rawVal)));
     setNilaiTpMap((prev) => ({ ...prev, [`${tpId}_${studentId}`]: val }));
   };
 
   const handleChangeSasScore = (studentId, rawVal) => {
+    if (isLocked) return;
     const val = rawVal === '' ? '' : Math.max(0, Math.min(100, Number(rawVal)));
     const key = `${activeGm?.id}_${studentId}`;
     setNilaiAkhirMap((prev) => ({
@@ -535,9 +574,85 @@ export default function RdmWorkspace({
     }));
   };
 
-  // Tarik nilai ujian CBT dari `submissions` untuk seluruh siswa di rombel aktif
+  // Import Excel (.xlsx / .csv) untuk nilai TP & SAS
+  const handleImportExcelFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !activeGm) return;
+    if (isLocked) {
+      showToast?.('Nilai sudah dikunci. Buka kunci terlebih dahulu untuk import Excel.', 'error');
+      return;
+    }
+
+    try {
+      const rows = await parseExcelFile(file);
+      if (!Array.isArray(rows) || rows.length === 0) {
+        showToast?.('File Excel kosong atau tidak terbaca.', 'error');
+        return;
+      }
+
+      let matchedCount = 0;
+      const nextNtp = { ...nilaiTpMap };
+      const nextNa = { ...nilaiAkhirMap };
+
+      rows.forEach((row) => {
+        const rowNisn = String(row.NISN ?? row.nisn ?? '').trim();
+        const rowNis = String(row.NIS ?? row.nis ?? '').trim();
+        const rowNama = String(row['Nama Siswa'] ?? row.Nama ?? row.nama ?? '')
+          .trim()
+          .toLowerCase();
+
+        const student = gmStudents.find(
+          (s) =>
+            (rowNisn && String(s.nisn || '').trim() === rowNisn) ||
+            (rowNis && String(s.nis || '').trim() === rowNis) ||
+            (rowNama && String(s.name || '').trim().toLowerCase() === rowNama)
+        );
+        if (!student) return;
+
+        matchedCount += 1;
+
+        gmTps.forEach((tp) => {
+          const rawTp = row[tp.kode_tp] ?? row[tp.kode_tp?.toLowerCase()];
+          if (rawTp !== '' && rawTp !== undefined && !Number.isNaN(Number(rawTp))) {
+            nextNtp[`${tp.id}_${student.id}`] = Math.max(0, Math.min(100, Number(rawTp)));
+          }
+        });
+
+        const rawSas = row['Nilai SAS'] ?? row.SAS ?? row.sas;
+        if (rawSas !== '' && rawSas !== undefined && !Number.isNaN(Number(rawSas))) {
+          const key = `${activeGm.id}_${student.id}`;
+          nextNa[key] = {
+            ...(nextNa[key] || {}),
+            guru_mapel_id: activeGm.id,
+            student_id: student.id,
+            nilai_sas: Math.max(0, Math.min(100, Number(rawSas))),
+            sumber_sas: 'manual',
+          };
+        }
+      });
+
+      setNilaiTpMap(nextNtp);
+      setNilaiAkhirMap(nextNa);
+      showToast?.(
+        matchedCount > 0
+          ? `Berhasil memuat nilai ${matchedCount} siswa dari Excel. Klik "Simpan Nilai & Capaian".`
+          : 'Tidak ada baris Excel yang cocok dengan siswa pada kelas ini.'
+      );
+    } catch (err) {
+      console.error(err);
+      showToast?.('Gagal membaca file Excel.', 'error');
+    }
+  };
+
+  // Tarik nilai ujian CBT dari `submissions`
   const handlePullCbtScores = () => {
     if (!activeGm || gmStudents.length === 0) return;
+    if (isLocked) {
+      showToast?.('Nilai sudah dikunci.', 'error');
+      return;
+    }
+
     let pulledCount = 0;
     setNilaiAkhirMap((prev) => {
       const next = { ...prev };
@@ -564,9 +679,10 @@ export default function RdmWorkspace({
       });
       return next;
     });
+
     showToast?.(
       pulledCount > 0
-        ? `Berhasil menarik nilai CBT untuk ${pulledCount} siswa. Klik "Simpan Nilai & Capaian" untuk menyimpan.`
+        ? `Berhasil menarik nilai CBT untuk ${pulledCount} siswa. Klik "Simpan Nilai & Capaian".`
         : 'Tidak ditemukan submission CBT yang cocok dengan mapel/kelas ini.'
     );
   };
@@ -660,10 +776,10 @@ export default function RdmWorkspace({
 
       const base = {
         No: idx + 1,
-        NISN: stu.nisn || '-',
-        NIS: stu.nis || '-',
+        NISN: stu.nisn || '',
+        NIS: stu.nis || '',
         'Nama Siswa': stu.name,
-        Kelas: stu.rombel_nama || '-',
+        Kelas: stu.rombel_nama || '',
       };
       gmTps.forEach((tp) => {
         base[tp.kode_tp] = nilaiTpMap[`${tp.id}_${stu.id}`] ?? '';
@@ -683,17 +799,21 @@ export default function RdmWorkspace({
     );
   };
 
-  // --- WALI KELAS: Absensi, Ekskul, Catatan & Rapor ---
+  // --- WALI KELAS: Absensi, Ekskul, Prestasi, Leger & Rapor ---
+  const selectedWaliRombelObj = useMemo(
+    () => rombels.find((r) => r.id === selectedWaliRombelId) || null,
+    [rombels, selectedWaliRombelId]
+  );
+
   const waliStudents = useMemo(() => {
     if (!selectedWaliRombelId) return enrichedStudents;
-    const rom = rombels.find((r) => r.id === selectedWaliRombelId);
-    const romName = String(rom?.nama_rombel || '').trim().toUpperCase();
+    const romName = String(selectedWaliRombelObj?.nama_rombel || '').trim().toUpperCase();
     return enrichedStudents.filter(
       (s) =>
         String(s.rombel_id) === String(selectedWaliRombelId) ||
         (!s.rombel_id && romName && String(s.rombel_nama).trim().toUpperCase() === romName)
     );
-  }, [enrichedStudents, selectedWaliRombelId, rombels]);
+  }, [enrichedStudents, selectedWaliRombelId, selectedWaliRombelObj]);
 
   useEffect(() => {
     if (waliStudents.length > 0 && !waliStudents.some((s) => s.id === selectedPrintStudentId)) {
@@ -763,6 +883,76 @@ export default function RdmWorkspace({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleAddPrestasi = async (e) => {
+    e.preventDefault();
+    const targetStudentId = newPrestasi.student_id || selectedPrintStudentId || waliStudents[0]?.id;
+    if (!targetStudentId || !newPrestasi.keterangan.trim()) return;
+    setSaving(true);
+    try {
+      const { error } = await supabase.from('rdm_prestasi').insert({
+        tahun_ajaran_id: activeTaId || null,
+        student_id: targetStudentId,
+        jenis_prestasi: newPrestasi.jenis_prestasi,
+        keterangan: newPrestasi.keterangan.trim(),
+      });
+      if (error) throw error;
+      setNewPrestasi({ ...newPrestasi, keterangan: '' });
+      await loadRdmData();
+      showToast?.('Prestasi siswa ditambahkan.');
+    } catch (err) {
+      showToast?.('Gagal menambah prestasi siswa.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Leger Kelas (seluruh mapel pada rombel terpilih)
+  const legerMapels = useMemo(() => {
+    if (!selectedWaliRombelId) return [];
+    const romName = String(selectedWaliRombelObj?.nama_rombel || '').trim().toUpperCase();
+    const gms = guruMapels.filter((gm) => {
+      const rom = rombels.find((r) => r.id === gm.rombel_id);
+      return (
+        String(gm.rombel_id) === String(selectedWaliRombelId) ||
+        (romName && String(rom?.nama_rombel || '').trim().toUpperCase() === romName)
+      );
+    });
+    const mapIds = [...new Set(gms.map((g) => g.mapel_id))];
+    return mapIds
+      .map((mid) => mapelList.find((m) => m.id === mid))
+      .filter(Boolean)
+      .sort((a, b) => (a.urutan_rapor ?? 99) - (b.urutan_rapor ?? 99));
+  }, [selectedWaliRombelId, selectedWaliRombelObj, guruMapels, rombels, mapelList]);
+
+  const handleExportLegerExcel = () => {
+    const rows = waliStudents.map((stu, idx) => {
+      const rowObj = {
+        No: idx + 1,
+        NISN: stu.nisn || '-',
+        'Nama Siswa': stu.name,
+      };
+      let total = 0;
+      legerMapels.forEach((mp) => {
+        const gm = guruMapels.find(
+          (g) => String(g.mapel_id) === String(mp.id) && String(g.rombel_id) === String(selectedWaliRombelId)
+        );
+        const val = gm ? nilaiAkhirMap[`${gm.id}_${stu.id}`]?.nilai_rapor ?? 0 : 0;
+        rowObj[mp.kode_mapel || mp.nama_mapel] = val;
+        total += Number(val) || 0;
+      });
+      rowObj.Jumlah = total;
+      rowObj['Rata-rata'] =
+        legerMapels.length > 0 ? Number((total / legerMapels.length).toFixed(2)) : 0;
+      return rowObj;
+    });
+
+    exportRowsToExcel(
+      rows,
+      `Leger-RDM-${selectedWaliRombelObj?.nama_rombel || 'Kelas'}.xlsx`,
+      'Leger Nilai'
+    );
   };
 
   // --- P5RA ---
@@ -845,13 +1035,30 @@ export default function RdmWorkspace({
     }
   };
 
-  // Data Rapor Siswa yang sedang dipilih untuk cetak / dilihat
+  // Data Rapor Siswa yang sedang dipilih
   const studentForReport = useMemo(() => {
     if (isStudent) {
       return enrichedStudents.find((s) => String(s.id) === String(currentUser?.id)) || currentUser;
     }
     return waliStudents.find((s) => String(s.id) === String(selectedPrintStudentId)) || waliStudents[0] || null;
   }, [isStudent, enrichedStudents, currentUser, waliStudents, selectedPrintStudentId]);
+
+  const reportRombelObj = useMemo(() => {
+    if (!studentForReport) return null;
+    if (studentForReport.rombel_id) {
+      const byId = rombels.find((r) => String(r.id) === String(studentForReport.rombel_id));
+      if (byId) return byId;
+    }
+    const rName = String(studentForReport.rombel_nama || studentForReport.class_name || '')
+      .trim()
+      .toUpperCase();
+    return rombels.find((r) => String(r.nama_rombel || '').trim().toUpperCase() === rName) || null;
+  }, [studentForReport, rombels]);
+
+  const reportWaliKelasUser = useMemo(() => {
+    if (!reportRombelObj?.wali_kelas_id) return null;
+    return users.find((u) => String(u.id) === String(reportRombelObj.wali_kelas_id)) || null;
+  }, [reportRombelObj, users]);
 
   const studentMapelReportRows = useMemo(() => {
     if (!studentForReport) return [];
@@ -900,9 +1107,13 @@ export default function RdmWorkspace({
       style={{ backgroundColor: RDM_THEME.canvas, borderColor: RDM_THEME.border }}
     >
       {/* Header RDM Pastel Ungu & Cream */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5 border-b" style={{ borderColor: RDM_THEME.border }}>
+      <div
+        className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5 border-b"
+        style={{ borderColor: RDM_THEME.border }}
+      >
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold mb-2"
+          <div
+            className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold mb-2"
             style={{ backgroundColor: RDM_THEME.plumSoft, color: RDM_THEME.plumDark }}
           >
             <Sparkles className="w-3.5 h-3.5" />
@@ -981,7 +1192,6 @@ export default function RdmWorkspace({
       {/* ================= TAB 1: ADMIN / OPERATOR ================= */}
       {activeTab === 'admin' && isAdmin && (
         <div className="space-y-6">
-          {/* Profil Madrasah */}
           <form
             onSubmit={handleSaveMadrasah}
             className="bg-white rounded-2xl p-5 border space-y-4"
@@ -1045,7 +1255,6 @@ export default function RdmWorkspace({
             </div>
           </form>
 
-          {/* Tahun Ajaran & Rombel */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <form
               onSubmit={handleAddTahunAjaran}
@@ -1168,7 +1377,6 @@ export default function RdmWorkspace({
             </form>
           </div>
 
-          {/* Mapel & Plotting Guru */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <form
               onSubmit={handleAddMapel}
@@ -1412,7 +1620,6 @@ export default function RdmWorkspace({
             </div>
           ) : (
             <>
-              {/* Bar Pilih Plotting + Aksi Tarik CBT & Export */}
               <div
                 className="bg-white rounded-2xl p-4 border flex flex-wrap items-center justify-between gap-3"
                 style={{ borderColor: RDM_THEME.border }}
@@ -1436,13 +1643,42 @@ export default function RdmWorkspace({
                       );
                     })}
                   </select>
+
+                  {isLocked && (
+                    <span
+                      className="px-2.5 py-1 rounded-full text-xs font-semibold"
+                      style={{ backgroundColor: RDM_THEME.roseBg, color: RDM_THEME.roseText }}
+                    >
+                      Terkunci
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    onChange={handleImportExcelFile}
+                    className="hidden"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isLocked}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+                    style={{ borderColor: RDM_THEME.border }}
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>Import .xlsx</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={handlePullCbtScores}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition"
+                    disabled={isLocked}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition disabled:opacity-50"
                     style={{
                       backgroundColor: RDM_THEME.plumSoft,
                       color: RDM_THEME.plumDark,
@@ -1456,7 +1692,7 @@ export default function RdmWorkspace({
                   <button
                     type="button"
                     onClick={handleExportMapelExcel}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-stone-700 hover:bg-stone-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-stone-700 hover:bg-stone-50"
                     style={{ borderColor: RDM_THEME.border }}
                   >
                     <Download className="w-4 h-4" />
@@ -1465,9 +1701,20 @@ export default function RdmWorkspace({
 
                   <button
                     type="button"
-                    onClick={handleSaveAllMapelScores}
+                    onClick={handleToggleLockGm}
                     disabled={saving}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-stone-700 hover:bg-stone-50"
+                    style={{ borderColor: RDM_THEME.border }}
+                  >
+                    {isLocked ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                    <span>{isLocked ? 'Buka Kunci' : 'Kunci Nilai'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveAllMapelScores}
+                    disabled={saving || isLocked}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white disabled:opacity-50"
                     style={{ backgroundColor: RDM_THEME.plumPrimary }}
                   >
                     <Save className="w-4 h-4" />
@@ -1489,22 +1736,24 @@ export default function RdmWorkspace({
                     type="text"
                     placeholder="Kode TP (misal: TP.1)"
                     value={newTp.kode_tp}
+                    disabled={isLocked}
                     onChange={(e) => setNewTp({ ...newTp, kode_tp: e.target.value })}
-                    className="sm:w-32 px-3 py-2 rounded-xl border text-sm"
+                    className="sm:w-32 px-3 py-2 rounded-xl border text-sm disabled:bg-stone-100"
                     style={{ borderColor: RDM_THEME.border }}
                   />
                   <input
                     type="text"
                     placeholder="Deskripsi kompetensi tujuan pembelajaran..."
                     value={newTp.deskripsi_tp}
+                    disabled={isLocked}
                     onChange={(e) => setNewTp({ ...newTp, deskripsi_tp: e.target.value })}
-                    className="flex-1 px-3 py-2 rounded-xl border text-sm"
+                    className="flex-1 px-3 py-2 rounded-xl border text-sm disabled:bg-stone-100"
                     style={{ borderColor: RDM_THEME.border }}
                   />
                   <button
                     type="submit"
-                    disabled={saving}
-                    className="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
+                    disabled={saving || isLocked}
+                    className="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white disabled:opacity-50"
                     style={{ backgroundColor: RDM_THEME.plumPrimary }}
                   >
                     <Plus className="w-4 h-4" />
@@ -1582,9 +1831,10 @@ export default function RdmWorkspace({
                                 type="number"
                                 min="0"
                                 max="100"
+                                disabled={isLocked}
                                 value={nilaiTpMap[`${tp.id}_${stu.id}`] ?? ''}
                                 onChange={(e) => handleChangeTpScore(tp.id, stu.id, e.target.value)}
-                                className="w-16 px-2 py-1.5 rounded-lg border text-center font-medium"
+                                className="w-16 px-2 py-1.5 rounded-lg border text-center font-medium disabled:bg-stone-100"
                                 style={{ borderColor: RDM_THEME.border }}
                               />
                             </td>
@@ -1594,9 +1844,10 @@ export default function RdmWorkspace({
                               type="number"
                               min="0"
                               max="100"
+                              disabled={isLocked}
                               value={na.nilai_sas ?? ''}
                               onChange={(e) => handleChangeSasScore(stu.id, e.target.value)}
-                              className="w-16 px-2 py-1.5 rounded-lg border text-center font-medium"
+                              className="w-16 px-2 py-1.5 rounded-lg border text-center font-medium disabled:bg-stone-100"
                               style={{ borderColor: RDM_THEME.plumBorder }}
                             />
                           </td>
@@ -1643,9 +1894,33 @@ export default function RdmWorkspace({
                   </option>
                 ))}
               </select>
+
+              <button
+                type="button"
+                onClick={() => setShowLeger((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold border"
+                style={{
+                  backgroundColor: showLeger ? RDM_THEME.plumSoft : '#FFFFFF',
+                  color: RDM_THEME.plumDark,
+                  borderColor: RDM_THEME.plumBorder,
+                }}
+              >
+                <Table2 className="w-4 h-4" />
+                <span>{showLeger ? 'Sembunyikan Leger' : 'Lihat Leger Kelas'}</span>
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportLegerExcel}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border bg-white text-stone-700 hover:bg-stone-50"
+                style={{ borderColor: RDM_THEME.border }}
+              >
+                <Download className="w-4 h-4" />
+                <span>Export Leger .xlsx</span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleSaveWalikelasBatch}
@@ -1656,6 +1931,7 @@ export default function RdmWorkspace({
                 <Save className="w-4 h-4" />
                 <span>Simpan Absensi & Catatan</span>
               </button>
+
               <button
                 type="button"
                 onClick={() => window.print()}
@@ -1667,6 +1943,62 @@ export default function RdmWorkspace({
               </button>
             </div>
           </div>
+
+          {/* Leger Nilai Seluruh Mata Pelajaran */}
+          {showLeger && (
+            <div
+              className="bg-white rounded-2xl p-4 border space-y-3 print:hidden"
+              style={{ borderColor: RDM_THEME.border }}
+            >
+              <h3 className="font-bold text-sm" style={{ color: RDM_THEME.plumDark }}>
+                Leger Nilai Rapor Kelas {selectedWaliRombelObj?.nama_rombel || '-'}
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr style={{ backgroundColor: RDM_THEME.creamSoft, color: RDM_THEME.plumDark }}>
+                      <th className="p-2 border">No</th>
+                      <th className="p-2 border">Nama Siswa</th>
+                      {legerMapels.map((mp) => (
+                        <th key={mp.id} className="p-2 border text-center">
+                          {mp.kode_mapel || mp.nama_mapel}
+                        </th>
+                      ))}
+                      <th className="p-2 border text-center">Rata-rata</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {waliStudents.map((stu, i) => {
+                      let sum = 0;
+                      return (
+                        <tr key={stu.id} className="border-b" style={{ borderColor: RDM_THEME.border }}>
+                          <td className="p-2 border text-center">{i + 1}</td>
+                          <td className="p-2 border font-medium">{stu.name}</td>
+                          {legerMapels.map((mp) => {
+                            const gm = guruMapels.find(
+                              (g) =>
+                                String(g.mapel_id) === String(mp.id) &&
+                                String(g.rombel_id) === String(selectedWaliRombelId)
+                            );
+                            const val = gm ? nilaiAkhirMap[`${gm.id}_${stu.id}`]?.nilai_rapor ?? 0 : 0;
+                            sum += Number(val) || 0;
+                            return (
+                              <td key={mp.id} className="p-2 border text-center font-semibold">
+                                {val}
+                              </td>
+                            );
+                          })}
+                          <td className="p-2 border text-center font-bold" style={{ color: RDM_THEME.plumDark }}>
+                            {legerMapels.length > 0 ? (sum / legerMapels.length).toFixed(1) : '0.0'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* Tabel Absensi & Catatan Wali Kelas */}
           <div
@@ -1751,57 +2083,109 @@ export default function RdmWorkspace({
             </table>
           </div>
 
-          {/* Input Ekstrakurikuler Cepat */}
-          <form
-            onSubmit={handleAddEkskul}
-            className="bg-white rounded-2xl p-4 border space-y-3 print:hidden"
-            style={{ borderColor: RDM_THEME.border }}
-          >
-            <h3 className="font-bold text-sm" style={{ color: RDM_THEME.plumDark }}>
-              Tambah Nilai Ekstrakurikuler Siswa
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-              <select
-                value={newEkskul.student_id || selectedPrintStudentId}
-                onChange={(e) => setNewEkskul({ ...newEkskul, student_id: e.target.value })}
-                className="px-3 py-2 rounded-xl border text-sm bg-white"
-                style={{ borderColor: RDM_THEME.border }}
-              >
-                {waliStudents.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                placeholder="Nama Ekstrakurikuler"
-                value={newEkskul.nama_ekskul}
-                onChange={(e) => setNewEkskul({ ...newEkskul, nama_ekskul: e.target.value })}
-                className="px-3 py-2 rounded-xl border text-sm"
-                style={{ borderColor: RDM_THEME.border }}
-              />
-              <select
-                value={newEkskul.predikat}
-                onChange={(e) => setNewEkskul({ ...newEkskul, predikat: e.target.value })}
-                className="px-3 py-2 rounded-xl border text-sm bg-white"
-                style={{ borderColor: RDM_THEME.border }}
-              >
-                <option value="Sangat Baik">Sangat Baik</option>
-                <option value="Baik">Baik</option>
-                <option value="Cukup">Cukup</option>
-              </select>
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                style={{ backgroundColor: RDM_THEME.plumPrimary }}
-              >
-                <Plus className="w-4 h-4" />
-                <span>Simpan Ekskul</span>
-              </button>
-            </div>
-          </form>
+          {/* Input Ekstrakurikuler & Prestasi */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 print:hidden">
+            <form
+              onSubmit={handleAddEkskul}
+              className="bg-white rounded-2xl p-4 border space-y-3"
+              style={{ borderColor: RDM_THEME.border }}
+            >
+              <h3 className="font-bold text-sm" style={{ color: RDM_THEME.plumDark }}>
+                Tambah Nilai Ekstrakurikuler
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  value={newEkskul.student_id || selectedPrintStudentId}
+                  onChange={(e) => setNewEkskul({ ...newEkskul, student_id: e.target.value })}
+                  className="px-3 py-2 rounded-xl border text-sm bg-white"
+                  style={{ borderColor: RDM_THEME.border }}
+                >
+                  {waliStudents.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  placeholder="Nama Ekstrakurikuler"
+                  value={newEkskul.nama_ekskul}
+                  onChange={(e) => setNewEkskul({ ...newEkskul, nama_ekskul: e.target.value })}
+                  className="px-3 py-2 rounded-xl border text-sm"
+                  style={{ borderColor: RDM_THEME.border }}
+                />
+                <select
+                  value={newEkskul.predikat}
+                  onChange={(e) => setNewEkskul({ ...newEkskul, predikat: e.target.value })}
+                  className="px-3 py-2 rounded-xl border text-sm bg-white"
+                  style={{ borderColor: RDM_THEME.border }}
+                >
+                  <option value="Sangat Baik">Sangat Baik</option>
+                  <option value="Baik">Baik</option>
+                  <option value="Cukup">Cukup</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
+                  style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Simpan Ekskul</span>
+                </button>
+              </div>
+            </form>
+
+            <form
+              onSubmit={handleAddPrestasi}
+              className="bg-white rounded-2xl p-4 border space-y-3"
+              style={{ borderColor: RDM_THEME.border }}
+            >
+              <h3 className="font-bold text-sm flex items-center gap-1.5" style={{ color: RDM_THEME.plumDark }}>
+                <Trophy className="w-4 h-4" />
+                <span>Tambah Prestasi Siswa</span>
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  value={newPrestasi.student_id || selectedPrintStudentId}
+                  onChange={(e) => setNewPrestasi({ ...newPrestasi, student_id: e.target.value })}
+                  className="px-3 py-2 rounded-xl border text-sm bg-white"
+                  style={{ borderColor: RDM_THEME.border }}
+                >
+                  {waliStudents.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  placeholder="Jenis (Akademik / Tahfidz / Olahraga)"
+                  value={newPrestasi.jenis_prestasi}
+                  onChange={(e) => setNewPrestasi({ ...newPrestasi, jenis_prestasi: e.target.value })}
+                  className="px-3 py-2 rounded-xl border text-sm"
+                  style={{ borderColor: RDM_THEME.border }}
+                />
+                <input
+                  type="text"
+                  placeholder="Keterangan juara / tingkat lomba"
+                  value={newPrestasi.keterangan}
+                  onChange={(e) => setNewPrestasi({ ...newPrestasi, keterangan: e.target.value })}
+                  className="px-3 py-2 rounded-xl border text-sm"
+                  style={{ borderColor: RDM_THEME.border }}
+                />
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
+                  style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Simpan Prestasi</span>
+                </button>
+              </div>
+            </form>
+          </div>
 
           {/* Preview & Cetak Rapor Kurikulum Merdeka */}
           <div className="space-y-3">
@@ -1827,9 +2211,11 @@ export default function RdmWorkspace({
               madrasah={madrasah}
               tahunAjaran={activeTaObj}
               student={studentForReport}
+              waliKelasName={reportWaliKelasUser?.name || ''}
               rows={studentMapelReportRows}
               walikelas={walikelasMap[studentForReport?.id]}
               ekskuls={ekskulList.filter((e) => String(e.student_id) === String(studentForReport?.id))}
+              prestasis={prestasiList.filter((p) => String(p.student_id) === String(studentForReport?.id))}
             />
           </div>
         </div>
@@ -2015,9 +2401,11 @@ export default function RdmWorkspace({
             madrasah={madrasah}
             tahunAjaran={activeTaObj}
             student={studentForReport}
+            waliKelasName={reportWaliKelasUser?.name || ''}
             rows={studentMapelReportRows}
             walikelas={walikelasMap[studentForReport?.id]}
             ekskuls={ekskulList.filter((e) => String(e.student_id) === String(studentForReport?.id))}
+            prestasis={prestasiList.filter((p) => String(p.student_id) === String(studentForReport?.id))}
           />
         </div>
       )}
@@ -2025,11 +2413,23 @@ export default function RdmWorkspace({
   );
 }
 
-function RaporPrintCard({ madrasah, tahunAjaran, student, rows = [], walikelas = {}, ekskuls = [] }) {
+function RaporPrintCard({
+  madrasah,
+  tahunAjaran,
+  student,
+  waliKelasName = '',
+  rows = [],
+  walikelas = {},
+  ekskuls = [],
+  prestasis = [],
+}) {
   if (!student) return null;
 
   return (
-    <div className="bg-white rounded-2xl p-6 sm:p-8 border text-stone-800 space-y-6" style={{ borderColor: RDM_THEME.border }}>
+    <div
+      className="bg-white rounded-2xl p-6 sm:p-8 border text-stone-800 space-y-6"
+      style={{ borderColor: RDM_THEME.border }}
+    >
       <div className="text-center border-b pb-4">
         <p className="text-xs uppercase tracking-wider font-semibold text-stone-500">
           Kementerian Agama Republik Indonesia • Kurikulum Merdeka
@@ -2093,23 +2493,42 @@ function RaporPrintCard({ madrasah, tahunAjaran, student, rows = [], walikelas =
         </table>
       </div>
 
-      {/* Ekstrakurikuler & Kehadiran */}
+      {/* Ekstrakurikuler, Prestasi & Kehadiran */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm">
-        <div className="border rounded-xl p-3.5">
-          <h4 className="font-bold mb-2" style={{ color: RDM_THEME.plumDark }}>
-            Ekstrakurikuler
-          </h4>
-          {ekskuls.length === 0 ? (
-            <p className="text-stone-500 text-xs">Belum ada data ekstrakurikuler.</p>
-          ) : (
-            <ul className="space-y-1 text-xs">
-              {ekskuls.map((ek) => (
-                <li key={ek.id}>
-                  <strong>{ek.nama_ekskul}</strong> ({ek.predikat}) — {ek.keterangan}
-                </li>
-              ))}
-            </ul>
-          )}
+        <div className="space-y-3">
+          <div className="border rounded-xl p-3.5">
+            <h4 className="font-bold mb-2" style={{ color: RDM_THEME.plumDark }}>
+              Ekstrakurikuler
+            </h4>
+            {ekskuls.length === 0 ? (
+              <p className="text-stone-500 text-xs">Belum ada data ekstrakurikuler.</p>
+            ) : (
+              <ul className="space-y-1 text-xs">
+                {ekskuls.map((ek) => (
+                  <li key={ek.id}>
+                    <strong>{ek.nama_ekskul}</strong> ({ek.predikat}) — {ek.keterangan}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="border rounded-xl p-3.5">
+            <h4 className="font-bold mb-2" style={{ color: RDM_THEME.plumDark }}>
+              Prestasi Siswa
+            </h4>
+            {prestasis.length === 0 ? (
+              <p className="text-stone-500 text-xs">Belum ada catatan prestasi.</p>
+            ) : (
+              <ul className="space-y-1 text-xs">
+                {prestasis.map((pr) => (
+                  <li key={pr.id}>
+                    <strong>{pr.jenis_prestasi}:</strong> {pr.keterangan}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
 
         <div className="border rounded-xl p-3.5">
@@ -2148,8 +2567,8 @@ function RaporPrintCard({ madrasah, tahunAjaran, student, rows = [], walikelas =
           </p>
           <p className="font-semibold">Wali Kelas</p>
           <div className="h-14" />
-          <p className="font-bold underline">..........................</p>
-          <p>NIP. -</p>
+          <p className="font-bold underline">{waliKelasName || '..........................'}</p>
+          <p>Wali Kelas {student.rombel_nama || student.class_name || ''}</p>
         </div>
       </div>
     </div>
