@@ -14,6 +14,8 @@ export const RDM_THEME = {
   sageText: '#2E7D32',
   amberBg: '#FFF8E1',
   amberText: '#9A6700',
+  roseBg: '#FDECEC',
+  roseText: '#B42318',
 };
 
 /**
@@ -21,7 +23,7 @@ export const RDM_THEME = {
  * dan deskripsi capaian Kurikulum Merdeka secara otomatis.
  */
 export function hitungNilaiDanCapaian({
-  tpScores = [], // array angka atau objek { kode_tp, deskripsi_tp, nilai }
+  tpScores = [],
   nilaiSas = 0,
   bobotMateri = 60,
   bobotSas = 40,
@@ -30,7 +32,9 @@ export function hitungNilaiDanCapaian({
   const validTps = tpScores
     .map((item) => {
       if (typeof item === 'number') {
-        return Number.isFinite(item) ? { kode_tp: 'TP', deskripsi_tp: 'capaian materi', nilai: item } : null;
+        return Number.isFinite(item)
+          ? { kode_tp: 'TP', deskripsi_tp: 'capaian materi', nilai: item }
+          : null;
       }
       const num = Number(item?.nilai);
       if (item && Number.isFinite(num) && item.nilai !== '' && item.nilai !== null) {
@@ -46,8 +50,6 @@ export function hitungNilaiDanCapaian({
       : 0;
 
   const sasNum = Number.isFinite(Number(nilaiSas)) ? Number(nilaiSas) : 0;
-
-  // Jika belum ada TP terisi, gunakan nilai SAS sebagai acuan dasar agar tidak nol penuh saat uji coba
   const basisMateri = validTps.length > 0 ? avgTp : sasNum;
   const totalBobot = (Number(bobotMateri) || 0) + (Number(bobotSas) || 0) || 100;
 
@@ -97,7 +99,6 @@ export function cariNilaiCbtSiswa({ student, mapelNama, rombelNama, exams = [], 
 
   const mapelLower = String(mapelNama || '').toLowerCase().trim();
   const rombelLower = String(rombelNama || student.class_name || '').toLowerCase().trim();
-
   const examMap = new Map((exams || []).map((ex) => [ex.id, ex]));
 
   const kandidat = submissions
@@ -138,11 +139,22 @@ export function cariNilaiCbtSiswa({ student, mapelNama, rombelNama, exams = [], 
 }
 
 /**
- * Export data array of objects ke file Excel (.xlsx)
+ * Export array of objects ke file Excel (.xlsx)
  */
 export function exportRowsToExcel(rows, fileName = 'rekap-rdm.xlsx', sheetName = 'Rekap Nilai') {
   const worksheet = XLSX.utils.json_to_sheet(rows);
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
   XLSX.writeFile(workbook, fileName);
+}
+
+/**
+ * Membaca file Excel (.xlsx / .csv) menjadi array objek baris pertama
+ */
+export async function parseExcelFile(file) {
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const firstSheetName = workbook.SheetNames[0];
+  const worksheet = workbook.Sheets[firstSheetName];
+  return XLSX.utils.sheet_to_json(worksheet, { defval: '' });
 }
