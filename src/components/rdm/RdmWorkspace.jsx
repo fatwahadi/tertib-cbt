@@ -486,7 +486,7 @@ export default function RdmWorkspace({
     }
   };
 
-  // --- GURU MAPEL: TP, Nilai TP, SAS, Kunci Nilai, Tarik CBT, Import/Export Excel ---
+  // --- GURU MAPEL: TP, Nilai TP, SAS, Kunci Nilai, Tarik CBT dari Mapel Ujian, Import/Export Excel ---
   const activeMapelObj = useMemo(
     () => mapelList.find((m) => m.id === activeGm?.mapel_id) || null,
     [mapelList, activeGm]
@@ -645,7 +645,7 @@ export default function RdmWorkspace({
     }
   };
 
-  // Tarik nilai ujian CBT dari `submissions`
+  // Tarik nilai ujian CBT langsung berdasarkan mapel ujian (`exam.subject`)
   const handlePullCbtScores = () => {
     if (!activeGm || gmStudents.length === 0) return;
     if (isLocked) {
@@ -682,8 +682,8 @@ export default function RdmWorkspace({
 
     showToast?.(
       pulledCount > 0
-        ? `Berhasil menarik nilai CBT untuk ${pulledCount} siswa. Klik "Simpan Nilai & Capaian".`
-        : 'Tidak ditemukan submission CBT yang cocok dengan mapel/kelas ini.'
+        ? `Berhasil menarik nilai CBT mapel "${activeMapelObj?.nama_mapel}" untuk ${pulledCount} siswa. Klik "Simpan Nilai & Capaian".`
+        : `Tidak ditemukan nilai ujian CBT untuk mapel "${activeMapelObj?.nama_mapel || ''}".`
     );
   };
 
@@ -1106,7 +1106,7 @@ export default function RdmWorkspace({
       className="rounded-3xl p-4 sm:p-6 border shadow-sm transition"
       style={{ backgroundColor: RDM_THEME.canvas, borderColor: RDM_THEME.border }}
     >
-      {/* Header RDM Pastel Ungu & Cream */}
+      {/* Header RDM Seragam dengan Web App Ujian */}
       <div
         className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5 border-b"
         style={{ borderColor: RDM_THEME.border }}
@@ -1114,15 +1114,15 @@ export default function RdmWorkspace({
         <div>
           <div
             className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold mb-2"
-            style={{ backgroundColor: RDM_THEME.plumSoft, color: RDM_THEME.plumDark }}
+            style={{ backgroundColor: RDM_THEME.primarySoft, color: RDM_THEME.primary }}
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>Rapor Digital Madrasah • Kurikulum Merdeka</span>
           </div>
-          <h2 className="text-xl sm:text-2xl font-bold" style={{ color: RDM_THEME.plumDark }}>
+          <h2 className="text-xl sm:text-2xl font-bold" style={{ color: RDM_THEME.primaryDark }}>
             {madrasah.nama_madrasah || 'Rapor Digital Madrasah'}
           </h2>
-          <p className="text-xs sm:text-sm text-stone-600 mt-0.5">
+          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
             NSM: <strong>{madrasah.nsm || '-'}</strong> • Tahun Pelajaran:{' '}
             <strong>{activeTaObj ? `${activeTaObj.tahun} (${activeTaObj.semester})` : 'Belum diatur'}</strong>
           </p>
@@ -1133,8 +1133,8 @@ export default function RdmWorkspace({
             <select
               value={activeTaId}
               onChange={(e) => setActiveTaId(e.target.value)}
-              className="px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-white border text-stone-700 focus:outline-none"
-              style={{ borderColor: RDM_THEME.plumBorder }}
+              className="px-3 py-2 rounded-xl text-xs sm:text-sm font-medium bg-white border text-slate-700 focus:outline-none"
+              style={{ borderColor: RDM_THEME.primaryBorder }}
             >
               {tahunList.map((ta) => (
                 <option key={ta.id} value={ta.id}>
@@ -1148,7 +1148,7 @@ export default function RdmWorkspace({
             type="button"
             onClick={loadRdmData}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-stone-700 hover:bg-stone-50 transition"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-slate-700 hover:bg-slate-50 transition"
             style={{ borderColor: RDM_THEME.border }}
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -1171,13 +1171,13 @@ export default function RdmWorkspace({
               style={
                 isActive
                   ? {
-                      backgroundColor: RDM_THEME.plumPrimary,
+                      backgroundColor: RDM_THEME.primary,
                       color: '#FFFFFF',
-                      borderColor: RDM_THEME.plumPrimary,
+                      borderColor: RDM_THEME.primary,
                     }
                   : {
                       backgroundColor: RDM_THEME.card,
-                      color: '#44403C',
+                      color: '#334155',
                       borderColor: RDM_THEME.border,
                     }
               }
@@ -1198,14 +1198,14 @@ export default function RdmWorkspace({
             style={{ borderColor: RDM_THEME.border }}
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base" style={{ color: RDM_THEME.plumDark }}>
+              <h3 className="font-bold text-base" style={{ color: RDM_THEME.primaryDark }}>
                 Identitas Madrasah & Kepala Madrasah
               </h3>
               <button
                 type="submit"
                 disabled={saving}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                style={{ backgroundColor: RDM_THEME.primary }}
               >
                 <Save className="w-4 h-4" />
                 <span>Simpan Profil</span>
@@ -1213,7 +1213,7 @@ export default function RdmWorkspace({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
-                <label className="block text-xs font-medium text-stone-600 mb-1">Nama Madrasah</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Nama Madrasah</label>
                 <input
                   type="text"
                   value={madrasah.nama_madrasah}
@@ -1223,7 +1223,7 @@ export default function RdmWorkspace({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-stone-600 mb-1">NSM</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">NSM</label>
                 <input
                   type="text"
                   value={madrasah.nsm}
@@ -1233,7 +1233,7 @@ export default function RdmWorkspace({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-stone-600 mb-1">Nama Kepala Madrasah</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Nama Kepala Madrasah</label>
                 <input
                   type="text"
                   value={madrasah.nama_kepsek || ''}
@@ -1243,7 +1243,7 @@ export default function RdmWorkspace({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-stone-600 mb-1">NIP / NUPTK Kepsek</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">NIP / NUPTK Kepsek</label>
                 <input
                   type="text"
                   value={madrasah.nip_kepsek || ''}
@@ -1261,7 +1261,7 @@ export default function RdmWorkspace({
               className="bg-white rounded-2xl p-5 border space-y-3"
               style={{ borderColor: RDM_THEME.border }}
             >
-              <h3 className="font-bold text-base" style={{ color: RDM_THEME.plumDark }}>
+              <h3 className="font-bold text-base" style={{ color: RDM_THEME.primaryDark }}>
                 Tahun Pelajaran & Titimangsa Rapor
               </h3>
               <div className="grid grid-cols-2 gap-3">
@@ -1302,7 +1302,7 @@ export default function RdmWorkspace({
                 type="submit"
                 disabled={saving}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                style={{ backgroundColor: RDM_THEME.primary }}
               >
                 <Plus className="w-4 h-4" />
                 <span>Tambah Tahun Ajaran</span>
@@ -1314,7 +1314,7 @@ export default function RdmWorkspace({
               className="bg-white rounded-2xl p-5 border space-y-3"
               style={{ borderColor: RDM_THEME.border }}
             >
-              <h3 className="font-bold text-base" style={{ color: RDM_THEME.plumDark }}>
+              <h3 className="font-bold text-base" style={{ color: RDM_THEME.primaryDark }}>
                 Rombongan Belajar (Rombel) & Wali Kelas
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1354,7 +1354,7 @@ export default function RdmWorkspace({
                 type="submit"
                 disabled={saving}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                style={{ backgroundColor: RDM_THEME.primary }}
               >
                 <Plus className="w-4 h-4" />
                 <span>Simpan Rombel</span>
@@ -1367,7 +1367,7 @@ export default function RdmWorkspace({
                     <span
                       key={r.id}
                       className="px-3 py-1 rounded-full text-xs font-medium border"
-                      style={{ backgroundColor: RDM_THEME.creamSoft, borderColor: RDM_THEME.border }}
+                      style={{ backgroundColor: RDM_THEME.surfaceSoft, borderColor: RDM_THEME.border }}
                     >
                       <strong>{r.nama_rombel}</strong> • WK: {wk?.name || '-'}
                     </span>
@@ -1383,7 +1383,7 @@ export default function RdmWorkspace({
               className="bg-white rounded-2xl p-5 border space-y-3"
               style={{ borderColor: RDM_THEME.border }}
             >
-              <h3 className="font-bold text-base" style={{ color: RDM_THEME.plumDark }}>
+              <h3 className="font-bold text-base" style={{ color: RDM_THEME.primaryDark }}>
                 Master Mata Pelajaran
               </h3>
               <div className="grid grid-cols-2 gap-3">
@@ -1426,7 +1426,7 @@ export default function RdmWorkspace({
                 type="submit"
                 disabled={saving}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                style={{ backgroundColor: RDM_THEME.primary }}
               >
                 <Plus className="w-4 h-4" />
                 <span>Tambah Mapel</span>
@@ -1438,7 +1438,7 @@ export default function RdmWorkspace({
               className="bg-white rounded-2xl p-5 border space-y-3"
               style={{ borderColor: RDM_THEME.border }}
             >
-              <h3 className="font-bold text-base" style={{ color: RDM_THEME.plumDark }}>
+              <h3 className="font-bold text-base" style={{ color: RDM_THEME.primaryDark }}>
                 Plotting Guru Mengajar & Bobot Nilai
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1484,7 +1484,7 @@ export default function RdmWorkspace({
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-stone-500 mb-1">Bobot Sumatif Materi / TP (%)</label>
+                  <label className="block text-xs text-slate-500 mb-1">Bobot Sumatif Materi / TP (%)</label>
                   <input
                     type="number"
                     value={newPlotting.bobot_sumatif_materi}
@@ -1496,7 +1496,7 @@ export default function RdmWorkspace({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-stone-500 mb-1">Bobot SAS / Asesmen Akhir (%)</label>
+                  <label className="block text-xs text-slate-500 mb-1">Bobot SAS / Asesmen Akhir (%)</label>
                   <input
                     type="number"
                     value={newPlotting.bobot_sas}
@@ -1510,7 +1510,7 @@ export default function RdmWorkspace({
                 type="submit"
                 disabled={saving}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                style={{ backgroundColor: RDM_THEME.primary }}
               >
                 <Layers className="w-4 h-4" />
                 <span>Simpan Plotting</span>
@@ -1525,10 +1525,10 @@ export default function RdmWorkspace({
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-bold text-base" style={{ color: RDM_THEME.plumDark }}>
+                <h3 className="font-bold text-base" style={{ color: RDM_THEME.primaryDark }}>
                   Sinkronisasi & Profil Rapor Siswa ({enrichedStudents.length} Siswa)
                 </h3>
-                <p className="text-xs text-stone-500">
+                <p className="text-xs text-slate-500">
                   Tarik otomatis akun siswa dari tabel <code>users</code> lalu lengkapi NISN & Rombel RDM.
                 </p>
               </div>
@@ -1537,7 +1537,7 @@ export default function RdmWorkspace({
                 onClick={handleSyncStudentsFromUsers}
                 disabled={saving}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                style={{ backgroundColor: RDM_THEME.primary }}
               >
                 <UserCheck className="w-4 h-4" />
                 <span>Tarik Data Siswa dari Users</span>
@@ -1547,7 +1547,7 @@ export default function RdmWorkspace({
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs sm:text-sm">
                 <thead>
-                  <tr style={{ backgroundColor: RDM_THEME.plumSoft, color: RDM_THEME.plumDark }}>
+                  <tr style={{ backgroundColor: RDM_THEME.primarySoft, color: RDM_THEME.primaryDark }}>
                     <th className="p-2.5 rounded-tl-xl">Nama Siswa</th>
                     <th className="p-2.5">Kelas CBT</th>
                     <th className="p-2.5">NIS</th>
@@ -1559,7 +1559,7 @@ export default function RdmWorkspace({
                   {enrichedStudents.map((stu) => (
                     <tr key={stu.id} className="border-b" style={{ borderColor: RDM_THEME.border }}>
                       <td className="p-2.5 font-medium">{stu.name}</td>
-                      <td className="p-2.5 text-stone-500">{stu.class_name || '-'}</td>
+                      <td className="p-2.5 text-slate-500">{stu.class_name || '-'}</td>
                       <td className="p-2.5">
                         <input
                           type="text"
@@ -1611,10 +1611,10 @@ export default function RdmWorkspace({
               className="bg-white rounded-2xl p-8 text-center border"
               style={{ borderColor: RDM_THEME.border }}
             >
-              <p className="font-semibold text-stone-700">
+              <p className="font-semibold text-slate-700">
                 Belum ada plotting mata pelajaran & rombel untuk akun Anda.
               </p>
-              <p className="text-xs text-stone-500 mt-1">
+              <p className="text-xs text-slate-500 mt-1">
                 Silakan hubungi Admin/Operator untuk melakukan plotting mengajar di tab Data & Pengaturan.
               </p>
             </div>
@@ -1625,12 +1625,12 @@ export default function RdmWorkspace({
                 style={{ borderColor: RDM_THEME.border }}
               >
                 <div className="flex flex-wrap items-center gap-3">
-                  <label className="text-xs font-semibold text-stone-600">Mapel & Kelas:</label>
+                  <label className="text-xs font-semibold text-slate-600">Mapel & Kelas:</label>
                   <select
                     value={selectedGmId}
                     onChange={(e) => setSelectedGmId(e.target.value)}
                     className="px-3 py-2 rounded-xl border text-sm font-medium bg-white"
-                    style={{ borderColor: RDM_THEME.plumBorder }}
+                    style={{ borderColor: RDM_THEME.primaryBorder }}
                   >
                     {myGuruMapels.map((gm) => {
                       const mp = mapelList.find((m) => m.id === gm.mapel_id);
@@ -1667,7 +1667,7 @@ export default function RdmWorkspace({
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={isLocked}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                     style={{ borderColor: RDM_THEME.border }}
                   >
                     <Upload className="w-4 h-4" />
@@ -1680,9 +1680,9 @@ export default function RdmWorkspace({
                     disabled={isLocked}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition disabled:opacity-50"
                     style={{
-                      backgroundColor: RDM_THEME.plumSoft,
-                      color: RDM_THEME.plumDark,
-                      borderColor: RDM_THEME.plumBorder,
+                      backgroundColor: RDM_THEME.primarySoft,
+                      color: RDM_THEME.primary,
+                      borderColor: RDM_THEME.primaryBorder,
                     }}
                   >
                     <RefreshCw className="w-4 h-4" />
@@ -1692,7 +1692,7 @@ export default function RdmWorkspace({
                   <button
                     type="button"
                     onClick={handleExportMapelExcel}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-stone-700 hover:bg-stone-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-slate-700 hover:bg-slate-50"
                     style={{ borderColor: RDM_THEME.border }}
                   >
                     <Download className="w-4 h-4" />
@@ -1703,7 +1703,7 @@ export default function RdmWorkspace({
                     type="button"
                     onClick={handleToggleLockGm}
                     disabled={saving}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-stone-700 hover:bg-stone-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-slate-700 hover:bg-slate-50"
                     style={{ borderColor: RDM_THEME.border }}
                   >
                     {isLocked ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
@@ -1715,7 +1715,7 @@ export default function RdmWorkspace({
                     onClick={handleSaveAllMapelScores}
                     disabled={saving || isLocked}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white disabled:opacity-50"
-                    style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                    style={{ backgroundColor: RDM_THEME.primary }}
                   >
                     <Save className="w-4 h-4" />
                     <span>{saving ? 'Menyimpan...' : 'Simpan Nilai & Capaian'}</span>
@@ -1728,7 +1728,7 @@ export default function RdmWorkspace({
                 className="bg-white rounded-2xl p-4 border space-y-3"
                 style={{ borderColor: RDM_THEME.border }}
               >
-                <h3 className="font-bold text-sm" style={{ color: RDM_THEME.plumDark }}>
+                <h3 className="font-bold text-sm" style={{ color: RDM_THEME.primaryDark }}>
                   Tujuan Pembelajaran (TP) Kurikulum Merdeka
                 </h3>
                 <form onSubmit={handleAddTp} className="flex flex-col sm:flex-row gap-2.5">
@@ -1738,7 +1738,7 @@ export default function RdmWorkspace({
                     value={newTp.kode_tp}
                     disabled={isLocked}
                     onChange={(e) => setNewTp({ ...newTp, kode_tp: e.target.value })}
-                    className="sm:w-32 px-3 py-2 rounded-xl border text-sm disabled:bg-stone-100"
+                    className="sm:w-32 px-3 py-2 rounded-xl border text-sm disabled:bg-slate-100"
                     style={{ borderColor: RDM_THEME.border }}
                   />
                   <input
@@ -1747,14 +1747,14 @@ export default function RdmWorkspace({
                     value={newTp.deskripsi_tp}
                     disabled={isLocked}
                     onChange={(e) => setNewTp({ ...newTp, deskripsi_tp: e.target.value })}
-                    className="flex-1 px-3 py-2 rounded-xl border text-sm disabled:bg-stone-100"
+                    className="flex-1 px-3 py-2 rounded-xl border text-sm disabled:bg-slate-100"
                     style={{ borderColor: RDM_THEME.border }}
                   />
                   <button
                     type="submit"
                     disabled={saving || isLocked}
                     className="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white disabled:opacity-50"
-                    style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                    style={{ backgroundColor: RDM_THEME.primary }}
                   >
                     <Plus className="w-4 h-4" />
                     <span>Tambah TP</span>
@@ -1767,7 +1767,7 @@ export default function RdmWorkspace({
                       <span
                         key={tp.id}
                         className="px-3 py-1 rounded-xl text-xs border"
-                        style={{ backgroundColor: RDM_THEME.creamSoft, borderColor: RDM_THEME.border }}
+                        style={{ backgroundColor: RDM_THEME.surfaceSoft, borderColor: RDM_THEME.border }}
                       >
                         <strong>{tp.kode_tp}:</strong> {tp.deskripsi_tp}
                       </span>
@@ -1783,7 +1783,7 @@ export default function RdmWorkspace({
               >
                 <table className="w-full text-left border-collapse text-xs sm:text-sm">
                   <thead>
-                    <tr style={{ backgroundColor: RDM_THEME.plumSoft, color: RDM_THEME.plumDark }}>
+                    <tr style={{ backgroundColor: RDM_THEME.primarySoft, color: RDM_THEME.primaryDark }}>
                       <th className="p-3">No</th>
                       <th className="p-3">Nama Siswa</th>
                       {gmTps.map((tp) => (
@@ -1813,7 +1813,7 @@ export default function RdmWorkspace({
 
                       return (
                         <tr key={stu.id} className="border-b align-top" style={{ borderColor: RDM_THEME.border }}>
-                          <td className="p-3 text-stone-500">{idx + 1}</td>
+                          <td className="p-3 text-slate-500">{idx + 1}</td>
                           <td className="p-3 font-medium">
                             <div>{stu.name}</div>
                             {na.sumber_sas === 'cbt_submission' && (
@@ -1834,7 +1834,7 @@ export default function RdmWorkspace({
                                 disabled={isLocked}
                                 value={nilaiTpMap[`${tp.id}_${stu.id}`] ?? ''}
                                 onChange={(e) => handleChangeTpScore(tp.id, stu.id, e.target.value)}
-                                className="w-16 px-2 py-1.5 rounded-lg border text-center font-medium disabled:bg-stone-100"
+                                className="w-16 px-2 py-1.5 rounded-lg border text-center font-medium disabled:bg-slate-100"
                                 style={{ borderColor: RDM_THEME.border }}
                               />
                             </td>
@@ -1847,19 +1847,19 @@ export default function RdmWorkspace({
                               disabled={isLocked}
                               value={na.nilai_sas ?? ''}
                               onChange={(e) => handleChangeSasScore(stu.id, e.target.value)}
-                              className="w-16 px-2 py-1.5 rounded-lg border text-center font-medium disabled:bg-stone-100"
-                              style={{ borderColor: RDM_THEME.plumBorder }}
+                              className="w-16 px-2 py-1.5 rounded-lg border text-center font-medium disabled:bg-slate-100"
+                              style={{ borderColor: RDM_THEME.primaryBorder }}
                             />
                           </td>
                           <td className="p-3 text-center">
                             <span
                               className="inline-block px-2.5 py-1 rounded-xl font-bold text-sm"
-                              style={{ backgroundColor: RDM_THEME.plumSoft, color: RDM_THEME.plumDark }}
+                              style={{ backgroundColor: RDM_THEME.primarySoft, color: RDM_THEME.primary }}
                             >
                               {calc.nilai_rapor}
                             </span>
                           </td>
-                          <td className="p-3 text-xs text-stone-600 leading-relaxed">
+                          <td className="p-3 text-xs text-slate-600 leading-relaxed">
                             {calc.deskripsi_capaian}
                           </td>
                         </tr>
@@ -1881,12 +1881,12 @@ export default function RdmWorkspace({
             style={{ borderColor: RDM_THEME.border }}
           >
             <div className="flex flex-wrap items-center gap-3">
-              <label className="text-xs font-semibold text-stone-600">Pilih Rombel:</label>
+              <label className="text-xs font-semibold text-slate-600">Pilih Rombel:</label>
               <select
                 value={selectedWaliRombelId}
                 onChange={(e) => setSelectedWaliRombelId(e.target.value)}
                 className="px-3 py-2 rounded-xl border text-sm font-medium bg-white"
-                style={{ borderColor: RDM_THEME.plumBorder }}
+                style={{ borderColor: RDM_THEME.primaryBorder }}
               >
                 {rombels.map((r) => (
                   <option key={r.id} value={r.id}>
@@ -1900,9 +1900,9 @@ export default function RdmWorkspace({
                 onClick={() => setShowLeger((prev) => !prev)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold border"
                 style={{
-                  backgroundColor: showLeger ? RDM_THEME.plumSoft : '#FFFFFF',
-                  color: RDM_THEME.plumDark,
-                  borderColor: RDM_THEME.plumBorder,
+                  backgroundColor: showLeger ? RDM_THEME.primarySoft : '#FFFFFF',
+                  color: RDM_THEME.primary,
+                  borderColor: RDM_THEME.primaryBorder,
                 }}
               >
                 <Table2 className="w-4 h-4" />
@@ -1914,7 +1914,7 @@ export default function RdmWorkspace({
               <button
                 type="button"
                 onClick={handleExportLegerExcel}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border bg-white text-stone-700 hover:bg-stone-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border bg-white text-slate-700 hover:bg-slate-50"
                 style={{ borderColor: RDM_THEME.border }}
               >
                 <Download className="w-4 h-4" />
@@ -1926,7 +1926,7 @@ export default function RdmWorkspace({
                 onClick={handleSaveWalikelasBatch}
                 disabled={saving}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                style={{ backgroundColor: RDM_THEME.primary }}
               >
                 <Save className="w-4 h-4" />
                 <span>Simpan Absensi & Catatan</span>
@@ -1935,7 +1935,7 @@ export default function RdmWorkspace({
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border bg-white text-stone-700 hover:bg-stone-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border bg-white text-slate-700 hover:bg-slate-50"
                 style={{ borderColor: RDM_THEME.border }}
               >
                 <Printer className="w-4 h-4" />
@@ -1950,13 +1950,13 @@ export default function RdmWorkspace({
               className="bg-white rounded-2xl p-4 border space-y-3 print:hidden"
               style={{ borderColor: RDM_THEME.border }}
             >
-              <h3 className="font-bold text-sm" style={{ color: RDM_THEME.plumDark }}>
+              <h3 className="font-bold text-sm" style={{ color: RDM_THEME.primaryDark }}>
                 Leger Nilai Rapor Kelas {selectedWaliRombelObj?.nama_rombel || '-'}
               </h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr style={{ backgroundColor: RDM_THEME.creamSoft, color: RDM_THEME.plumDark }}>
+                    <tr style={{ backgroundColor: RDM_THEME.surfaceSoft, color: RDM_THEME.primaryDark }}>
                       <th className="p-2 border">No</th>
                       <th className="p-2 border">Nama Siswa</th>
                       {legerMapels.map((mp) => (
@@ -1988,7 +1988,7 @@ export default function RdmWorkspace({
                               </td>
                             );
                           })}
-                          <td className="p-2 border text-center font-bold" style={{ color: RDM_THEME.plumDark }}>
+                          <td className="p-2 border text-center font-bold" style={{ color: RDM_THEME.primary }}>
                             {legerMapels.length > 0 ? (sum / legerMapels.length).toFixed(1) : '0.0'}
                           </td>
                         </tr>
@@ -2007,7 +2007,7 @@ export default function RdmWorkspace({
           >
             <table className="w-full text-left border-collapse text-xs sm:text-sm">
               <thead>
-                <tr style={{ backgroundColor: RDM_THEME.plumSoft, color: RDM_THEME.plumDark }}>
+                <tr style={{ backgroundColor: RDM_THEME.primarySoft, color: RDM_THEME.primaryDark }}>
                   <th className="p-3">Siswa</th>
                   <th className="p-3 text-center">S</th>
                   <th className="p-3 text-center">I</th>
@@ -2090,7 +2090,7 @@ export default function RdmWorkspace({
               className="bg-white rounded-2xl p-4 border space-y-3"
               style={{ borderColor: RDM_THEME.border }}
             >
-              <h3 className="font-bold text-sm" style={{ color: RDM_THEME.plumDark }}>
+              <h3 className="font-bold text-sm" style={{ color: RDM_THEME.primaryDark }}>
                 Tambah Nilai Ekstrakurikuler
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2128,7 +2128,7 @@ export default function RdmWorkspace({
                   type="submit"
                   disabled={saving}
                   className="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                  style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                  style={{ backgroundColor: RDM_THEME.primary }}
                 >
                   <Plus className="w-4 h-4" />
                   <span>Simpan Ekskul</span>
@@ -2141,7 +2141,7 @@ export default function RdmWorkspace({
               className="bg-white rounded-2xl p-4 border space-y-3"
               style={{ borderColor: RDM_THEME.border }}
             >
-              <h3 className="font-bold text-sm flex items-center gap-1.5" style={{ color: RDM_THEME.plumDark }}>
+              <h3 className="font-bold text-sm flex items-center gap-1.5" style={{ color: RDM_THEME.primaryDark }}>
                 <Trophy className="w-4 h-4" />
                 <span>Tambah Prestasi Siswa</span>
               </h3>
@@ -2178,7 +2178,7 @@ export default function RdmWorkspace({
                   type="submit"
                   disabled={saving}
                   className="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                  style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                  style={{ backgroundColor: RDM_THEME.primary }}
                 >
                   <Plus className="w-4 h-4" />
                   <span>Simpan Prestasi</span>
@@ -2190,14 +2190,14 @@ export default function RdmWorkspace({
           {/* Preview & Cetak Rapor Kurikulum Merdeka */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
-              <h3 className="font-bold text-base" style={{ color: RDM_THEME.plumDark }}>
+              <h3 className="font-bold text-base" style={{ color: RDM_THEME.primaryDark }}>
                 Pratinjau Lembar Rapor Siswa
               </h3>
               <select
                 value={selectedPrintStudentId}
                 onChange={(e) => setSelectedPrintStudentId(e.target.value)}
                 className="px-3 py-2 rounded-xl border text-sm font-medium bg-white"
-                style={{ borderColor: RDM_THEME.plumBorder }}
+                style={{ borderColor: RDM_THEME.primaryBorder }}
               >
                 {waliStudents.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -2229,7 +2229,7 @@ export default function RdmWorkspace({
             className="bg-white rounded-2xl p-5 border space-y-3"
             style={{ borderColor: RDM_THEME.border }}
           >
-            <h3 className="font-bold text-base" style={{ color: RDM_THEME.plumDark }}>
+            <h3 className="font-bold text-base" style={{ color: RDM_THEME.primaryDark }}>
               Tambah Projek P5RA (Profil Pelajar Pancasila & Rahmatan lil Alamin)
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -2253,7 +2253,7 @@ export default function RdmWorkspace({
                 type="submit"
                 disabled={saving}
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                style={{ backgroundColor: RDM_THEME.plumPrimary }}
+                style={{ backgroundColor: RDM_THEME.primary }}
               >
                 <Plus className="w-4 h-4" />
                 <span>Simpan Projek</span>
@@ -2267,12 +2267,12 @@ export default function RdmWorkspace({
               style={{ borderColor: RDM_THEME.border }}
             >
               <div className="flex flex-wrap items-center gap-3">
-                <label className="text-xs font-semibold text-stone-600">Pilih Projek:</label>
+                <label className="text-xs font-semibold text-slate-600">Pilih Projek:</label>
                 <select
                   value={selectedProjekId}
                   onChange={(e) => setSelectedProjekId(e.target.value)}
                   className="px-3 py-2 rounded-xl border text-sm bg-white"
-                  style={{ borderColor: RDM_THEME.plumBorder }}
+                  style={{ borderColor: RDM_THEME.primaryBorder }}
                 >
                   {projekList.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -2305,9 +2305,9 @@ export default function RdmWorkspace({
                             style={
                               curPred === pred
                                 ? {
-                                    backgroundColor: RDM_THEME.plumPrimary,
+                                    backgroundColor: RDM_THEME.primary,
                                     color: '#FFFFFF',
-                                    borderColor: RDM_THEME.plumPrimary,
+                                    borderColor: RDM_THEME.primary,
                                   }
                                 : { backgroundColor: '#FFFFFF', borderColor: RDM_THEME.border }
                             }
@@ -2331,13 +2331,13 @@ export default function RdmWorkspace({
           className="bg-white rounded-2xl p-5 border space-y-4"
           style={{ borderColor: RDM_THEME.border }}
         >
-          <h3 className="font-bold text-base" style={{ color: RDM_THEME.plumDark }}>
+          <h3 className="font-bold text-base" style={{ color: RDM_THEME.primaryDark }}>
             Monitoring & Validasi Rapor Siswa
           </h3>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs sm:text-sm">
               <thead>
-                <tr style={{ backgroundColor: RDM_THEME.plumSoft, color: RDM_THEME.plumDark }}>
+                <tr style={{ backgroundColor: RDM_THEME.primarySoft, color: RDM_THEME.primaryDark }}>
                   <th className="p-3">Nama Siswa</th>
                   <th className="p-3">Rombel</th>
                   <th className="p-3">Status Validasi</th>
@@ -2368,7 +2368,7 @@ export default function RdmWorkspace({
                           type="button"
                           onClick={() => handleToggleValidasiKepsek(stu.id, isVal)}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold text-white"
-                          style={{ backgroundColor: isVal ? '#64748B' : RDM_THEME.plumPrimary }}
+                          style={{ backgroundColor: isVal ? '#64748B' : RDM_THEME.primary }}
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>{isVal ? 'Batalkan' : 'Validasi Rapor'}</span>
@@ -2391,7 +2391,7 @@ export default function RdmWorkspace({
               type="button"
               onClick={() => window.print()}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-              style={{ backgroundColor: RDM_THEME.plumPrimary }}
+              style={{ backgroundColor: RDM_THEME.primary }}
             >
               <Printer className="w-4 h-4" />
               <span>Cetak Rapor</span>
@@ -2427,33 +2427,33 @@ function RaporPrintCard({
 
   return (
     <div
-      className="bg-white rounded-2xl p-6 sm:p-8 border text-stone-800 space-y-6"
+      className="bg-white rounded-2xl p-6 sm:p-8 border text-slate-800 space-y-6"
       style={{ borderColor: RDM_THEME.border }}
     >
       <div className="text-center border-b pb-4">
-        <p className="text-xs uppercase tracking-wider font-semibold text-stone-500">
+        <p className="text-xs uppercase tracking-wider font-semibold text-slate-500">
           Kementerian Agama Republik Indonesia • Kurikulum Merdeka
         </p>
-        <h3 className="text-lg sm:text-xl font-bold mt-1" style={{ color: RDM_THEME.plumDark }}>
+        <h3 className="text-lg sm:text-xl font-bold mt-1" style={{ color: RDM_THEME.primaryDark }}>
           LAPORAN HASIL BELAJAR (RAPOR) — {madrasah?.nama_madrasah || 'MADRASAH'}
         </h3>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-left text-xs mt-4 bg-stone-50 p-3 rounded-xl">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-left text-xs mt-4 bg-slate-50 p-3 rounded-xl">
           <div>
-            <span className="text-stone-500">Nama Siswa:</span>{' '}
+            <span className="text-slate-500">Nama Siswa:</span>{' '}
             <strong className="block text-sm">{student.name}</strong>
           </div>
           <div>
-            <span className="text-stone-500">NIS / NISN:</span>{' '}
+            <span className="text-slate-500">NIS / NISN:</span>{' '}
             <strong className="block text-sm">
               {student.nis || '-'} / {student.nisn || '-'}
             </strong>
           </div>
           <div>
-            <span className="text-stone-500">Kelas / Rombel:</span>{' '}
+            <span className="text-slate-500">Kelas / Rombel:</span>{' '}
             <strong className="block text-sm">{student.rombel_nama || student.class_name || '-'}</strong>
           </div>
           <div>
-            <span className="text-stone-500">Tahun / Semester:</span>{' '}
+            <span className="text-slate-500">Tahun / Semester:</span>{' '}
             <strong className="block text-sm">
               {tahunAjaran ? `${tahunAjaran.tahun} (${tahunAjaran.semester})` : '-'}
             </strong>
@@ -2465,7 +2465,7 @@ function RaporPrintCard({
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse text-xs sm:text-sm">
           <thead>
-            <tr style={{ backgroundColor: RDM_THEME.plumSoft, color: RDM_THEME.plumDark }}>
+            <tr style={{ backgroundColor: RDM_THEME.primarySoft, color: RDM_THEME.primaryDark }}>
               <th className="p-2.5 border">No</th>
               <th className="p-2.5 border">Mata Pelajaran</th>
               <th className="p-2.5 border text-center">Nilai Rapor</th>
@@ -2475,7 +2475,7 @@ function RaporPrintCard({
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan="4" className="p-4 text-center text-stone-500 border">
+                <td colSpan="4" className="p-4 text-center text-slate-500 border">
                   Belum ada rekap nilai rapor untuk siswa ini.
                 </td>
               </tr>
@@ -2497,11 +2497,11 @@ function RaporPrintCard({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm">
         <div className="space-y-3">
           <div className="border rounded-xl p-3.5">
-            <h4 className="font-bold mb-2" style={{ color: RDM_THEME.plumDark }}>
+            <h4 className="font-bold mb-2" style={{ color: RDM_THEME.primaryDark }}>
               Ekstrakurikuler
             </h4>
             {ekskuls.length === 0 ? (
-              <p className="text-stone-500 text-xs">Belum ada data ekstrakurikuler.</p>
+              <p className="text-slate-500 text-xs">Belum ada data ekstrakurikuler.</p>
             ) : (
               <ul className="space-y-1 text-xs">
                 {ekskuls.map((ek) => (
@@ -2514,11 +2514,11 @@ function RaporPrintCard({
           </div>
 
           <div className="border rounded-xl p-3.5">
-            <h4 className="font-bold mb-2" style={{ color: RDM_THEME.plumDark }}>
+            <h4 className="font-bold mb-2" style={{ color: RDM_THEME.primaryDark }}>
               Prestasi Siswa
             </h4>
             {prestasis.length === 0 ? (
-              <p className="text-stone-500 text-xs">Belum ada catatan prestasi.</p>
+              <p className="text-slate-500 text-xs">Belum ada catatan prestasi.</p>
             ) : (
               <ul className="space-y-1 text-xs">
                 {prestasis.map((pr) => (
@@ -2532,7 +2532,7 @@ function RaporPrintCard({
         </div>
 
         <div className="border rounded-xl p-3.5">
-          <h4 className="font-bold mb-2" style={{ color: RDM_THEME.plumDark }}>
+          <h4 className="font-bold mb-2" style={{ color: RDM_THEME.primaryDark }}>
             Kehadiran & Catatan Wali Kelas
           </h4>
           <p className="text-xs">
@@ -2540,11 +2540,11 @@ function RaporPrintCard({
             <strong>{walikelas?.izin ?? 0}</strong> hari • Tanpa Keterangan:{' '}
             <strong>{walikelas?.alpha ?? 0}</strong> hari
           </p>
-          <p className="text-xs mt-2 text-stone-700">
+          <p className="text-xs mt-2 text-slate-700">
             <strong>Catatan:</strong> {walikelas?.catatan_walikelas || '-'}
           </p>
           {walikelas?.keputusan_kenaikan && (
-            <p className="text-xs mt-2 font-semibold" style={{ color: RDM_THEME.plumDark }}>
+            <p className="text-xs mt-2 font-semibold" style={{ color: RDM_THEME.primaryDark }}>
               Keputusan: {walikelas.keputusan_kenaikan}
             </p>
           )}
