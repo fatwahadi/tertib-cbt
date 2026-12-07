@@ -18,6 +18,7 @@ import {
   Unlock,
   Trophy,
   Table2,
+  Trash2,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import {
@@ -258,7 +259,7 @@ export default function RdmWorkspace({
   });
   const [selectedProjekId, setSelectedProjekId] = useState('');
 
-  const loadRdmData = useCallback(async () => {
+  const loadRdmData = useCallback(async (preferredTaId = null) => {
     setLoading(true);
     try {
       const [
@@ -296,8 +297,17 @@ export default function RdmWorkspace({
       if (madRes.data) setMadrasah((prev) => ({ ...prev, ...madRes.data }));
       const tas = taRes.data || [];
       setTahunList(tas);
-      const aktif = tas.find((t) => t.is_active) || tas[0];
-      if (aktif && !activeTaId) setActiveTaId(aktif.id);
+
+      if (preferredTaId) {
+        setActiveTaId(preferredTaId);
+      } else {
+        const aktif = tas.find((t) => t.is_active) || tas[0];
+        if (aktif) {
+          setActiveTaId((prev) => (prev && tas.some((t) => String(t.id) === String(prev)) ? prev : aktif.id));
+        } else {
+          setActiveTaId('');
+        }
+      }
 
       setRombels(romRes.data || []);
       setSiswaProfils(sisRes.data || []);
@@ -341,7 +351,7 @@ export default function RdmWorkspace({
     } finally {
       setLoading(false);
     }
-  }, [activeTaId, selectedProjekId, showToast]);
+  }, [selectedProjekId, showToast]);
 
   useEffect(() => {
     loadRdmData();
@@ -400,7 +410,7 @@ export default function RdmWorkspace({
         if (error) throw error;
       }
 
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.(
         toInsert.length > 0
           ? `Berhasil menarik ${toInsert.length} siswa baru dari data pengguna.`
@@ -441,7 +451,7 @@ export default function RdmWorkspace({
       if (data) {
         setMadrasah((prev) => ({ ...prev, ...data }));
       }
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.('Profil madrasah berhasil disimpan.');
     } catch (err) {
       console.error('Error save madrasah:', err);
@@ -453,25 +463,81 @@ export default function RdmWorkspace({
     }
   };
 
-  // Tambah Tahun Ajaran
+  // Tambah / Aktifkan / Hapus Tahun Ajaran & Titimangsa Rapor
   const handleAddTahunAjaran = async (e) => {
     e.preventDefault();
     if (!newTa.tahun.trim()) return;
     setSaving(true);
     try {
-      if (newTa.is_active) {
-        await supabase
-          .from('rdm_tahun_ajaran')
-          .update({ is_active: false })
-          .neq('id', '00000000-0000-0000-0000-000000000000');
+      if (newTa.is_active && tahunList.length > 0) {
+        const oldIds = tahunList.map((t) => t.id).filter(Boolean);
+        if (oldIds.length > 0) {
+          await supabase.from('rdm_tahun_ajaran').update({ is_active: false }).in('id', oldIds);
+        }
       }
-      const { data, error } = await supabase.from('rdm_tahun_ajaran').insert(newTa).select().single();
+
+      const payload = {
+        tahun: String(newTa.tahun || '').trim(),
+        semester: newTa.semester || 'Ganjil',
+        tempat_rapor: String(newTa.tempat_rapor || '').trim() || null,
+        tanggal_rapor: newTa.tanggal_rapor || null,
+        is_active: Boolean(newTa.is_active),
+      };
+
+      const { data, error } = await supabase
+        .from('rdm_tahun_ajaran')
+        .insert(payload)
+        .select()
+        .single();
       if (error) throw error;
-      if (data?.id) setActiveTaId(data.id);
-      await loadRdmData();
-      showToast?.('Tahun pelajaran & titimangsa rapor ditambahkan.');
+
+      const nextId = data?.id || null;
+      if (nextId) setActiveTaId(nextId);
+      await loadRdmData(nextId);
+      showToast?.('Tahun pelajaran & titimangsa rapor berhasil disimpan.');
     } catch (err) {
-      showToast?.('Gagal menambah tahun pelajaran.', 'error');
+      console.error('Error add tahun ajaran:', err);
+      showToast?.(`Gagal menyimpan tahun pelajaran: ${err?.message || ''}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSetActiveTahunAjaran = async (taId) => {
+    if (!taId) return;
+    setSaving(true);
+    try {
+      const allIds = tahunList.map((t) => t.id).filter(Boolean);
+      if (allIds.length > 0) {
+        await supabase.from('rdm_tahun_ajaran').update({ is_active: false }).in('id', allIds);
+      }
+      const { error } = await supabase
+        .from('rdm_tahun_ajaran')
+        .update({ is_active: true })
+        .eq('id', taId);
+      if (error) throw error;
+
+      setActiveTaId(taId);
+      await loadRdmData(taId);
+      showToast?.('Tahun pelajaran aktif diperbarui.');
+    } catch (err) {
+      showToast?.(`Gagal mengaktifkan tahun pelajaran: ${err?.message || ''}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteTahunAjaran = async (taId) => {
+    if (!taId) return;
+    setSaving(true);
+    try {
+      const { error } = await supabase.from('rdm_tahun_ajaran').delete().eq('id', taId);
+      if (error) throw error;
+      const nextTa = String(activeTaId) === String(taId) ? null : activeTaId;
+      await loadRdmData(nextTa);
+      showToast?.('Tahun pelajaran dihapus.');
+    } catch (err) {
+      showToast?.(`Gagal menghapus tahun pelajaran: ${err?.message || ''}`, 'error');
     } finally {
       setSaving(false);
     }
@@ -491,7 +557,7 @@ export default function RdmWorkspace({
       });
       if (error) throw error;
       setNewRombel({ tingkat: '7', nama_rombel: '', wali_kelas_id: '' });
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.('Rombongan belajar berhasil ditambahkan.');
     } catch (err) {
       showToast?.('Gagal menambah rombel.', 'error');
@@ -519,7 +585,7 @@ export default function RdmWorkspace({
         });
         if (error) throw error;
       }
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
     } catch (err) {
       showToast?.('Gagal memperbarui data siswa.', 'error');
     }
@@ -565,7 +631,7 @@ export default function RdmWorkspace({
         kkm_standar: 75,
         urutan_rapor: mapelList.length + 2,
       });
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.(`Mata pelajaran (${finalCode}) ditambahkan.`);
     } catch (err) {
       showToast?.(`Gagal menambah mapel: ${err?.message || ''}`, 'error');
@@ -622,7 +688,7 @@ export default function RdmWorkspace({
     try {
       const { error } = await supabase.from('rdm_mapel').insert(toInsert);
       if (error) throw error;
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.(`Berhasil menarik ${toInsert.length} mapel baru dari data ujian dengan kode otomatis.`);
     } catch (err) {
       console.error(err);
@@ -683,7 +749,7 @@ export default function RdmWorkspace({
       if (error) throw error;
 
       setNewPlotting((prev) => ({ ...prev, rombel_ids: [] }));
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.(`Plotting mengajar tersimpan untuk ${rowsToUpsert.length} rombel.`);
     } catch (err) {
       console.error(err);
@@ -728,7 +794,7 @@ export default function RdmWorkspace({
         .update({ is_locked: nextLock })
         .eq('id', activeGm.id);
       if (error) throw error;
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.(nextLock ? 'Nilai mata pelajaran dikunci.' : 'Kunci nilai dibuka.');
     } catch (err) {
       showToast?.('Gagal mengubah status kunci nilai.', 'error');
@@ -750,7 +816,7 @@ export default function RdmWorkspace({
       });
       if (error) throw error;
       setNewTp({ kode_tp: '', deskripsi_tp: '' });
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.('Tujuan Pembelajaran (TP) ditambahkan.');
     } catch (err) {
       showToast?.('Gagal menambah TP.', 'error');
@@ -956,7 +1022,7 @@ export default function RdmWorkspace({
         if (naErr) throw naErr;
       }
 
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.('Nilai TP, Nilai Rapor, dan Deskripsi Capaian berhasil disimpan!');
     } catch (err) {
       console.error(err);
@@ -1060,7 +1126,7 @@ export default function RdmWorkspace({
         .from('rdm_walikelas')
         .upsert(rows, { onConflict: 'tahun_ajaran_id,student_id' });
       if (error) throw error;
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.('Data kehadiran, catatan wali kelas, dan keputusan tersimpan.');
     } catch (err) {
       showToast?.('Gagal menyimpan data wali kelas.', 'error');
@@ -1083,7 +1149,7 @@ export default function RdmWorkspace({
         keterangan: newEkskul.keterangan.trim(),
       });
       if (error) throw error;
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.('Nilai ekstrakurikuler ditambahkan.');
     } catch (err) {
       showToast?.('Gagal menambah ekstrakurikuler.', 'error');
@@ -1106,7 +1172,7 @@ export default function RdmWorkspace({
       });
       if (error) throw error;
       setNewPrestasi({ ...newPrestasi, keterangan: '' });
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.('Prestasi siswa ditambahkan.');
     } catch (err) {
       showToast?.('Gagal menambah prestasi siswa.', 'error');
@@ -1183,7 +1249,7 @@ export default function RdmWorkspace({
       if (error) throw error;
       setNewProjek({ ...newProjek, judul_projek: '', deskripsi_projek: '' });
       if (data?.id) setSelectedProjekId(data.id);
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.('Projek P5RA berhasil dibuat.');
     } catch (err) {
       showToast?.('Gagal membuat projek P5RA.', 'error');
@@ -1207,7 +1273,7 @@ export default function RdmWorkspace({
         { onConflict: 'projek_id,student_id' }
       );
       if (error) throw error;
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.('Capaian P5RA siswa tersimpan.');
     } catch (err) {
       showToast?.('Gagal menyimpan capaian P5RA.', 'error');
@@ -1235,7 +1301,7 @@ export default function RdmWorkspace({
         { onConflict: 'tahun_ajaran_id,student_id' }
       );
       if (error) throw error;
-      await loadRdmData();
+      await loadRdmData(activeTaId || null);
       showToast?.(!currentVal ? 'Rapor siswa divalidasi.' : 'Validasi rapor dibatalkan.');
     } catch (err) {
       showToast?.('Gagal memperbarui validasi.', 'error');
@@ -1304,7 +1370,7 @@ export default function RdmWorkspace({
   }, [studentForReport, guruMapels, rombels, mapelList, nilaiAkhirMap]);
 
   const activeTaObj = useMemo(
-    () => tahunList.find((t) => t.id === activeTaId) || tahunList[0] || null,
+    () => tahunList.find((t) => String(t.id) === String(activeTaId)) || tahunList[0] || null,
     [tahunList, activeTaId]
   );
 
@@ -1332,6 +1398,13 @@ export default function RdmWorkspace({
           <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
             NSM: <strong>{madrasah.nsm || '-'}</strong> • Tahun Pelajaran:{' '}
             <strong>{activeTaObj ? `${activeTaObj.tahun} (${activeTaObj.semester})` : 'Belum diatur'}</strong>
+            {activeTaObj?.tempat_rapor || activeTaObj?.tanggal_rapor ? (
+              <span className="text-slate-500">
+                {' '}
+                • Titimangsa: <strong>{activeTaObj.tempat_rapor || '-'}</strong>,{' '}
+                <strong>{activeTaObj.tanggal_rapor || '-'}</strong>
+              </span>
+            ) : null}
           </p>
         </div>
 
@@ -1353,7 +1426,7 @@ export default function RdmWorkspace({
 
           <button
             type="button"
-            onClick={loadRdmData}
+            onClick={() => loadRdmData(activeTaId || null)}
             disabled={loading}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white border text-slate-700 hover:bg-slate-50 transition"
             style={{ borderColor: RDM_THEME.border }}
@@ -1483,7 +1556,7 @@ export default function RdmWorkspace({
                 <select
                   value={newTa.semester}
                   onChange={(e) => setNewTa({ ...newTa, semester: e.target.value })}
-                  className="px-3 py-2 rounded-xl border text-sm"
+                  className="px-3 py-2 rounded-xl border text-sm bg-white"
                   style={{ borderColor: RDM_THEME.border }}
                 >
                   <option value="Ganjil">Ganjil</option>
@@ -1491,7 +1564,7 @@ export default function RdmWorkspace({
                 </select>
                 <input
                   type="text"
-                  placeholder="Tempat Rapor (misal: Bandung)"
+                  placeholder="Tempat Rapor (misal: Garut)"
                   value={newTa.tempat_rapor}
                   onChange={(e) => setNewTa({ ...newTa, tempat_rapor: e.target.value })}
                   className="px-3 py-2 rounded-xl border text-sm"
@@ -1514,6 +1587,66 @@ export default function RdmWorkspace({
                 <Plus className="w-4 h-4" />
                 <span>Tambah Tahun Ajaran</span>
               </button>
+
+              {tahunList.length > 0 && (
+                <div className="pt-2 space-y-2">
+                  <p className="text-xs font-semibold text-slate-600">
+                    Daftar Tahun Pelajaran & Titimangsa Tersimpan ({tahunList.length}):
+                  </p>
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                    {tahunList.map((ta) => {
+                      const isCurrent = String(ta.id) === String(activeTaId);
+                      return (
+                        <div
+                          key={ta.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs"
+                          style={{
+                            borderColor: isCurrent ? RDM_THEME.primaryBorder : RDM_THEME.border,
+                            backgroundColor: isCurrent ? RDM_THEME.primarySoft : RDM_THEME.canvas,
+                          }}
+                        >
+                          <div>
+                            <strong className="text-slate-800">
+                              {ta.tahun} • {ta.semester}
+                            </strong>
+                            <span className="text-slate-600 block">
+                              Titimangsa: {ta.tempat_rapor || '-'}, {ta.tanggal_rapor || '-'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {isCurrent ? (
+                              <span
+                                className="px-2.5 py-1 rounded-full text-[11px] font-bold"
+                                style={{ backgroundColor: RDM_THEME.primary, color: '#FFFFFF' }}
+                              >
+                                Aktif
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleSetActiveTahunAjaran(ta.id)}
+                                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white border text-slate-700 hover:bg-slate-50"
+                                style={{ borderColor: RDM_THEME.border }}
+                              >
+                                Aktifkan
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTahunAjaran(ta.id)}
+                              title="Hapus tahun ajaran"
+                              className="p-1.5 rounded-lg bg-white border text-rose-600 hover:bg-rose-50"
+                              style={{ borderColor: RDM_THEME.border }}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </form>
 
             <form
@@ -1528,7 +1661,7 @@ export default function RdmWorkspace({
                 <select
                   value={newRombel.tingkat}
                   onChange={(e) => setNewRombel({ ...newRombel, tingkat: e.target.value })}
-                  className="px-3 py-2 rounded-xl border text-sm"
+                  className="px-3 py-2 rounded-xl border text-sm bg-white"
                   style={{ borderColor: RDM_THEME.border }}
                 >
                   <option value="7">Kelas 7</option>
@@ -1546,7 +1679,7 @@ export default function RdmWorkspace({
                 <select
                   value={newRombel.wali_kelas_id}
                   onChange={(e) => setNewRombel({ ...newRombel, wali_kelas_id: e.target.value })}
-                  className="px-3 py-2 rounded-xl border text-sm"
+                  className="px-3 py-2 rounded-xl border text-sm bg-white"
                   style={{ borderColor: RDM_THEME.border }}
                 >
                   <option value="">-- Pilih Wali Kelas --</option>
