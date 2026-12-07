@@ -30,6 +30,82 @@ import {
 
 const P5RA_PREDIKAT = ['BB', 'MB', 'BSH', 'SB'];
 
+function generateMapelCode(namaMapel = '', existingCodes = new Set()) {
+  const clean = String(namaMapel || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!clean) return 'MPL';
+
+  const preset = {
+    MATEMATIKA: 'MTK',
+    'ILMU PENGETAHUAN ALAM': 'IPA',
+    'ILMU PENGETAHUAN SOSIAL': 'IPS',
+    'BAHASA INDONESIA': 'BIN',
+    'BAHASA INGGRIS': 'BIG',
+    'BAHASA ARAB': 'BAR',
+    'AL QURAN HADIS': 'QUR',
+    'AL QUR AN HADIS': 'QUR',
+    'QUR AN HADIS': 'QUR',
+    FIKIH: 'FIQ',
+    FIQH: 'FIQ',
+    'SEJARAH KEBUDAYAAN ISLAM': 'SKI',
+    'AKIDAH AKHLAK': 'AAK',
+    'AQIDAH AKHLAK': 'AAK',
+    PKN: 'PKN',
+    PPKN: 'PKN',
+    PJOK: 'PJOK',
+    PENJAS: 'PJOK',
+    INFORMATIKA: 'INF',
+    PRAKARYA: 'PRK',
+    'SENI BUDAYA': 'SBD',
+  };
+
+  let baseCode = preset[clean];
+  if (!baseCode) {
+    const words = clean.split(' ').filter(Boolean);
+    if (words.length >= 2) {
+      baseCode = words.map((w) => w[0]).join('').slice(0, 4);
+    } else {
+      baseCode = clean.slice(0, 4);
+    }
+  }
+
+  if (baseCode.length < 2) baseCode = `${baseCode}PL`;
+
+  let candidate = baseCode;
+  let counter = 2;
+  while (existingCodes.has(candidate.toUpperCase())) {
+    candidate = `${baseCode.slice(0, 3)}${counter}`;
+    counter += 1;
+  }
+
+  return candidate;
+}
+
+function guessKelompokMapel(namaMapel = '') {
+  const lower = String(namaMapel || '').toLowerCase();
+  if (
+    lower.includes('arab') ||
+    lower.includes('quran') ||
+    lower.includes('hadis') ||
+    lower.includes('fikih') ||
+    lower.includes('fiqh') ||
+    lower.includes('akidah') ||
+    lower.includes('aqidah') ||
+    lower.includes('ski') ||
+    lower.includes('tahfidz')
+  ) {
+    return 'PAI & Bahasa Arab';
+  }
+  if (lower.includes('daerah') || lower.includes('sunda') || lower.includes('jawa') || lower.includes('mulok')) {
+    return 'Muatan Lokal';
+  }
+  return 'Umum';
+}
+
 export default function RdmWorkspace({
   currentUser,
   users = [],
@@ -449,30 +525,114 @@ export default function RdmWorkspace({
     }
   };
 
-  // Tambah Mapel & Plotting Guru (Multi-Select Rombel)
+  // Master Mapel: Generate Kode Otomatis + Tarik dari Data Mapel Ujian
+  const handleNamaMapelChange = (val) => {
+    const existingCodes = new Set(mapelList.map((m) => String(m.kode_mapel || '').toUpperCase()));
+    const autoCode = val.trim() ? generateMapelCode(val, existingCodes) : '';
+    const autoKelompok = val.trim() ? guessKelompokMapel(val) : newMapel.kelompok;
+
+    setNewMapel((prev) => ({
+      ...prev,
+      nama_mapel: val,
+      kode_mapel: autoCode,
+      kelompok: autoKelompok,
+    }));
+  };
+
   const handleAddMapel = async (e) => {
     e.preventDefault();
     if (!newMapel.nama_mapel.trim()) return;
     setSaving(true);
     try {
+      const existingCodes = new Set(mapelList.map((m) => String(m.kode_mapel || '').toUpperCase()));
+      const finalCode =
+        String(newMapel.kode_mapel || '').trim().toUpperCase() ||
+        generateMapelCode(newMapel.nama_mapel, existingCodes);
+
       const { error } = await supabase.from('rdm_mapel').insert({
-        kode_mapel: newMapel.kode_mapel.trim() || newMapel.nama_mapel.slice(0, 4).toUpperCase(),
+        kode_mapel: finalCode,
         nama_mapel: newMapel.nama_mapel.trim(),
         kelompok: newMapel.kelompok,
         kkm_standar: Number(newMapel.kkm_standar) || 75,
-        urutan_rapor: Number(newMapel.urutan_rapor) || 1,
+        urutan_rapor: Number(newMapel.urutan_rapor) || mapelList.length + 1,
       });
       if (error) throw error;
-      setNewMapel({ kode_mapel: '', nama_mapel: '', kelompok: 'Umum', kkm_standar: 75, urutan_rapor: 1 });
+
+      setNewMapel({
+        kode_mapel: '',
+        nama_mapel: '',
+        kelompok: 'Umum',
+        kkm_standar: 75,
+        urutan_rapor: mapelList.length + 2,
+      });
       await loadRdmData();
-      showToast?.('Mata pelajaran ditambahkan.');
+      showToast?.(`Mata pelajaran (${finalCode}) ditambahkan.`);
     } catch (err) {
-      showToast?.('Gagal menambah mata pelajaran.', 'error');
+      showToast?.(`Gagal menambah mapel: ${err?.message || ''}`, 'error');
     } finally {
       setSaving(false);
     }
   };
 
+  const handlePullMapelFromExams = async () => {
+    const uniqueSubjects = Array.from(
+      new Set(
+        (exams || [])
+          .map((ex) => String(ex?.subject || '').trim())
+          .filter(Boolean)
+      )
+    );
+
+    if (uniqueSubjects.length === 0) {
+      showToast?.('Belum ada data mapel pada daftar ujian CBT.', 'error');
+      return;
+    }
+
+    const existingNames = new Set(
+      mapelList.map((m) => String(m.nama_mapel || '').trim().toLowerCase())
+    );
+    const existingCodes = new Set(
+      mapelList.map((m) => String(m.kode_mapel || '').trim().toUpperCase())
+    );
+
+    const toInsert = [];
+    let nextOrder = mapelList.length + 1;
+
+    uniqueSubjects.forEach((subj) => {
+      if (existingNames.has(subj.toLowerCase())) return;
+      const code = generateMapelCode(subj, existingCodes);
+      existingCodes.add(code.toUpperCase());
+      existingNames.add(subj.toLowerCase());
+
+      toInsert.push({
+        kode_mapel: code,
+        nama_mapel: subj,
+        kelompok: guessKelompokMapel(subj),
+        kkm_standar: 75,
+        urutan_rapor: nextOrder++,
+      });
+    });
+
+    if (toInsert.length === 0) {
+      showToast?.('Semua mapel dari data ujian sudah ada di Master Mata Pelajaran.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { error } = await supabase.from('rdm_mapel').insert(toInsert);
+      if (error) throw error;
+      await loadRdmData();
+      showToast?.(`Berhasil menarik ${toInsert.length} mapel baru dari data ujian dengan kode otomatis.`);
+    } catch (err) {
+      console.error(err);
+      showToast?.(`Gagal menarik mapel ujian: ${err?.message || ''}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Plotting Guru (Multi-Select Rombel)
   const handleTogglePlottingRombel = (rombelId) => {
     setNewPlotting((prev) => {
       const exists = prev.rombel_ids.some((id) => String(id) === String(rombelId));
@@ -1430,30 +1590,49 @@ export default function RdmWorkspace({
               className="bg-white rounded-2xl p-5 border space-y-3"
               style={{ borderColor: RDM_THEME.border }}
             >
-              <h3 className="font-bold text-base" style={{ color: RDM_THEME.primaryDark }}>
-                Master Mata Pelajaran
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold text-base" style={{ color: RDM_THEME.primaryDark }}>
+                  Master Mata Pelajaran
+                </h3>
+                <button
+                  type="button"
+                  onClick={handlePullMapelFromExams}
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition"
+                  style={{
+                    backgroundColor: RDM_THEME.primarySoft,
+                    color: RDM_THEME.primary,
+                    borderColor: RDM_THEME.primaryBorder,
+                  }}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Tarik dari Mapel Ujian</span>
+                </button>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <input
                   type="text"
-                  placeholder="Kode (MTK / FIQ / BIN)"
+                  placeholder="Kode otomatis (bisa diedit)"
                   value={newMapel.kode_mapel}
-                  onChange={(e) => setNewMapel({ ...newMapel, kode_mapel: e.target.value })}
-                  className="px-3 py-2 rounded-xl border text-sm"
+                  onChange={(e) =>
+                    setNewMapel({ ...newMapel, kode_mapel: e.target.value.toUpperCase() })
+                  }
+                  className="px-3 py-2 rounded-xl border text-sm font-semibold uppercase"
                   style={{ borderColor: RDM_THEME.border }}
                 />
                 <input
                   type="text"
                   placeholder="Nama Mata Pelajaran"
                   value={newMapel.nama_mapel}
-                  onChange={(e) => setNewMapel({ ...newMapel, nama_mapel: e.target.value })}
+                  onChange={(e) => handleNamaMapelChange(e.target.value)}
                   className="px-3 py-2 rounded-xl border text-sm"
                   style={{ borderColor: RDM_THEME.border }}
                 />
                 <select
                   value={newMapel.kelompok}
                   onChange={(e) => setNewMapel({ ...newMapel, kelompok: e.target.value })}
-                  className="px-3 py-2 rounded-xl border text-sm"
+                  className="px-3 py-2 rounded-xl border text-sm bg-white"
                   style={{ borderColor: RDM_THEME.border }}
                 >
                   <option value="PAI & Bahasa Arab">PAI & Bahasa Arab</option>
@@ -1469,15 +1648,35 @@ export default function RdmWorkspace({
                   style={{ borderColor: RDM_THEME.border }}
                 />
               </div>
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                style={{ backgroundColor: RDM_THEME.primary }}
-              >
-                <Plus className="w-4 h-4" />
-                <span>Tambah Mapel</span>
-              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white"
+                  style={{ backgroundColor: RDM_THEME.primary }}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Tambah Mapel</span>
+                </button>
+                <span className="text-[11px] text-slate-500">
+                  Kode mapel otomatis dibuat; tambah manual hanya jika ada nama yang perlu disesuaikan.
+                </span>
+              </div>
+
+              {mapelList.length > 0 && (
+                <div className="pt-2 flex flex-wrap gap-1.5">
+                  {mapelList.map((mp) => (
+                    <span
+                      key={mp.id}
+                      className="px-2.5 py-1 rounded-full text-xs font-medium border"
+                      style={{ backgroundColor: RDM_THEME.surfaceSoft, borderColor: RDM_THEME.border }}
+                    >
+                      <strong>{mp.kode_mapel}</strong> • {mp.nama_mapel}
+                    </span>
+                  ))}
+                </div>
+              )}
             </form>
 
             <form
@@ -1595,7 +1794,9 @@ export default function RdmWorkspace({
                   <input
                     type="number"
                     value={newPlotting.bobot_sas}
-                    onChange={(e) => setNewPlotting({ ...newPlotting, bobot_sas: e.target.value })}
+                    onChange={(e) =>
+                      setNewPlotting({ ...newPlotting, bobot_sas: e.target.value })
+                    }
                     className="w-full px-3 py-2 rounded-xl border text-sm"
                     style={{ borderColor: RDM_THEME.border }}
                   />
