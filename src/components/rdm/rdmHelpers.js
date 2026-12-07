@@ -1,22 +1,63 @@
 import * as XLSX from 'xlsx';
 
-// Palet warna Pastel Ungu & Cream untuk konsistensi UI RDM
+// Palet warna disamakan dengan web app ujian (Slate & Indigo)
 export const RDM_THEME = {
-  canvas: '#FAF8F5',
+  canvas: '#F8FAFC',
   card: '#FFFFFF',
-  creamSoft: '#F5EFE6',
-  border: '#E9E2D8',
-  plumDark: '#574182',
-  plumPrimary: '#7C65A9',
-  plumSoft: '#EFEAF8',
-  plumBorder: '#D8CEF0',
-  sageBg: '#E8F5E9',
-  sageText: '#2E7D32',
-  amberBg: '#FFF8E1',
-  amberText: '#9A6700',
-  roseBg: '#FDECEC',
-  roseText: '#B42318',
+  surfaceSoft: '#F1F5F9',
+  border: '#E2E8F0',
+  primaryDark: '#1E1B4B',
+  primary: '#4338CA',
+  primaryHover: '#3730A3',
+  primarySoft: '#EEF2FF',
+  primaryBorder: '#C7D2FE',
+  sageBg: '#DCFCE7',
+  sageText: '#15803D',
+  amberBg: '#FEF3C7',
+  amberText: '#B45309',
+  roseBg: '#FFE4E6',
+  roseText: '#BE123C',
 };
+
+const MAPEL_ALIASES = {
+  mtk: ['matematika', 'mtk'],
+  matematika: ['matematika', 'mtk'],
+  ipa: ['ipa', 'ilmu pengetahuan alam', 'sains'],
+  ips: ['ips', 'ilmu pengetahuan sosial'],
+  bin: ['bahasa indonesia', 'b indonesia', 'bindo', 'bin'],
+  'bahasa indonesia': ['bahasa indonesia', 'b indonesia', 'bindo', 'bin'],
+  big: ['bahasa inggris', 'b inggris', 'bing', 'big'],
+  'bahasa inggris': ['bahasa inggris', 'b inggris', 'bing', 'big'],
+  pjok: ['pjok', 'penjas', 'penjaskes', 'olahraga'],
+  penjas: ['pjok', 'penjas', 'penjaskes', 'olahraga'],
+  pkn: ['pkn', 'ppkn', 'pendidikan pancasila', 'kewarganegaraan'],
+  ppkn: ['pkn', 'ppkn', 'pendidikan pancasila', 'kewarganegaraan'],
+};
+
+function normalizeText(str = '') {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isMapelMatched(rdmMapelName = '', examSubject = '') {
+  const normRdm = normalizeText(rdmMapelName);
+  const normExam = normalizeText(examSubject);
+  if (!normRdm || !normExam) return false;
+
+  if (normRdm === normExam || normExam.includes(normRdm) || normRdm.includes(normExam)) {
+    return true;
+  }
+
+  const rdmAliases = MAPEL_ALIASES[normRdm] || [normRdm];
+  const examAliases = MAPEL_ALIASES[normExam] || [normExam];
+
+  return rdmAliases.some((a) =>
+    examAliases.some((b) => a === b || b.includes(a) || a.includes(b))
+  );
+}
 
 /**
  * Menghitung rata-rata TP, nilai rapor (pembulatan bobot), predikat,
@@ -89,29 +130,26 @@ export function hitungNilaiDanCapaian({
 }
 
 /**
- * Mencari skor CBT terbaik/terbaru dari tabel `submissions` & `exams`
- * berdasarkan kecocokan nama mapel dan/atau kelas rombel siswa.
+ * Mengambil nilai ujian CBT langsung dari mapel ujian (`exam.subject`)
+ * pada tabel `submissions` & `exams` untuk siswa tertentu.
  */
 export function cariNilaiCbtSiswa({ student, mapelNama, rombelNama, exams = [], submissions = [] }) {
   if (!student?.id || !Array.isArray(submissions) || submissions.length === 0) {
     return null;
   }
 
-  const mapelLower = String(mapelNama || '').toLowerCase().trim();
-  const rombelLower = String(rombelNama || student.class_name || '').toLowerCase().trim();
-  const examMap = new Map((exams || []).map((ex) => [ex.id, ex]));
+  const rombelNorm = normalizeText(rombelNama || student.class_name || '');
+  const examMap = new Map((exams || []).map((ex) => [String(ex.id), ex]));
 
   const kandidat = submissions
     .filter((sub) => String(sub.student_id) === String(student.id))
     .map((sub) => {
-      const ex = examMap.get(sub.exam_id);
-      const exSubject = String(ex?.subject || ex?.title || '').toLowerCase();
-      const exClass = String(ex?.target_class || '').toLowerCase();
+      const ex = examMap.get(String(sub.exam_id));
+      const examSubject = ex?.subject || '';
+      const examClassNorm = normalizeText(ex?.target_class || '');
 
-      const matchMapel = mapelLower
-        ? exSubject.includes(mapelLower) || mapelLower.includes(exSubject.split(' ')[0] || '___')
-        : true;
-      const matchKelas = rombelLower && exClass ? exClass.includes(rombelLower) : true;
+      const mapelMatch = isMapelMatched(mapelNama, examSubject);
+      const classMatch = rombelNorm && examClassNorm ? examClassNorm.includes(rombelNorm) : false;
 
       const score =
         sub.total_score !== null && sub.total_score !== undefined
@@ -122,19 +160,20 @@ export function cariNilaiCbtSiswa({ student, mapelNama, rombelNama, exams = [], 
         submission: sub,
         exam: ex,
         score: Number.isFinite(score) ? score : 0,
-        scorePriority: (matchMapel ? 2 : 0) + (matchKelas ? 1 : 0),
+        mapelMatch,
+        priority: (mapelMatch ? 10 : 0) + (classMatch ? 2 : 0),
         submittedAt: new Date(sub.submitted_at || 0).getTime(),
       };
     })
-    .filter((item) => item.scorePriority >= 2)
-    .sort((a, b) => b.scorePriority - a.scorePriority || b.submittedAt - a.submittedAt);
+    .filter((item) => item.mapelMatch)
+    .sort((a, b) => b.priority - a.priority || b.submittedAt - a.submittedAt);
 
   if (kandidat.length === 0) return null;
 
   return {
     nilai: Number(kandidat[0].score.toFixed(2)),
     examId: kandidat[0].exam?.id || kandidat[0].submission?.exam_id || null,
-    examTitle: kandidat[0].exam?.title || kandidat[0].exam?.subject || 'Ujian CBT',
+    examSubject: kandidat[0].exam?.subject || mapelNama || 'Mapel Ujian',
   };
 }
 
