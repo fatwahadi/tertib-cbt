@@ -123,7 +123,7 @@ export default function RdmWorkspace({
   const [newPlotting, setNewPlotting] = useState({
     guru_id: '',
     mapel_id: '',
-    rombel_id: '',
+    rombel_ids: [],
     bobot_sumatif_materi: 60,
     bobot_sas: 40,
   });
@@ -433,7 +433,7 @@ export default function RdmWorkspace({
     }
   };
 
-  // Tambah Mapel & Plotting Guru
+  // Tambah Mapel & Plotting Guru (Multi-Select Rombel)
   const handleAddMapel = async (e) => {
     e.preventDefault();
     if (!newMapel.nama_mapel.trim()) return;
@@ -457,29 +457,60 @@ export default function RdmWorkspace({
     }
   };
 
+  const handleTogglePlottingRombel = (rombelId) => {
+    setNewPlotting((prev) => {
+      const exists = prev.rombel_ids.some((id) => String(id) === String(rombelId));
+      return {
+        ...prev,
+        rombel_ids: exists
+          ? prev.rombel_ids.filter((id) => String(id) !== String(rombelId))
+          : [...prev.rombel_ids, rombelId],
+      };
+    });
+  };
+
+  const handleSelectAllPlottingRombel = () => {
+    setNewPlotting((prev) => {
+      const allSelected = rombels.length > 0 && prev.rombel_ids.length === rombels.length;
+      return {
+        ...prev,
+        rombel_ids: allSelected ? [] : rombels.map((r) => r.id),
+      };
+    });
+  };
+
   const handleAddPlotting = async (e) => {
     e.preventDefault();
-    if (!newPlotting.guru_id || !newPlotting.mapel_id || !newPlotting.rombel_id) {
-      showToast?.('Pilih guru, mata pelajaran, dan rombel terlebih dahulu.', 'error');
+    if (
+      !newPlotting.guru_id ||
+      !newPlotting.mapel_id ||
+      !Array.isArray(newPlotting.rombel_ids) ||
+      newPlotting.rombel_ids.length === 0
+    ) {
+      showToast?.('Pilih guru, mata pelajaran, dan minimal satu rombel.', 'error');
       return;
     }
     setSaving(true);
     try {
-      const { error } = await supabase.from('rdm_guru_mapel').upsert(
-        {
-          tahun_ajaran_id: activeTaId || null,
-          guru_id: newPlotting.guru_id,
-          mapel_id: newPlotting.mapel_id,
-          rombel_id: newPlotting.rombel_id,
-          bobot_sumatif_materi: Number(newPlotting.bobot_sumatif_materi) || 60,
-          bobot_sas: Number(newPlotting.bobot_sas) || 40,
-        },
-        { onConflict: 'tahun_ajaran_id,mapel_id,rombel_id' }
-      );
+      const rowsToUpsert = newPlotting.rombel_ids.map((rombelId) => ({
+        tahun_ajaran_id: activeTaId || null,
+        guru_id: newPlotting.guru_id,
+        mapel_id: newPlotting.mapel_id,
+        rombel_id: rombelId,
+        bobot_sumatif_materi: Number(newPlotting.bobot_sumatif_materi) || 60,
+        bobot_sas: Number(newPlotting.bobot_sas) || 40,
+      }));
+
+      const { error } = await supabase
+        .from('rdm_guru_mapel')
+        .upsert(rowsToUpsert, { onConflict: 'tahun_ajaran_id,mapel_id,rombel_id' });
       if (error) throw error;
+
+      setNewPlotting((prev) => ({ ...prev, rombel_ids: [] }));
       await loadRdmData();
-      showToast?.('Plotting mengajar & bobot nilai tersimpan.');
+      showToast?.(`Plotting mengajar tersimpan untuk ${rowsToUpsert.length} rombel.`);
     } catch (err) {
+      console.error(err);
       showToast?.('Gagal menyimpan plotting mengajar.', 'error');
     } finally {
       setSaving(false);
@@ -1441,11 +1472,11 @@ export default function RdmWorkspace({
               <h3 className="font-bold text-base" style={{ color: RDM_THEME.primaryDark }}>
                 Plotting Guru Mengajar & Bobot Nilai
               </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <select
                   value={newPlotting.guru_id}
                   onChange={(e) => setNewPlotting({ ...newPlotting, guru_id: e.target.value })}
-                  className="px-3 py-2 rounded-xl border text-sm"
+                  className="px-3 py-2 rounded-xl border text-sm bg-white"
                   style={{ borderColor: RDM_THEME.border }}
                 >
                   <option value="">-- Guru Mapel --</option>
@@ -1458,7 +1489,7 @@ export default function RdmWorkspace({
                 <select
                   value={newPlotting.mapel_id}
                   onChange={(e) => setNewPlotting({ ...newPlotting, mapel_id: e.target.value })}
-                  className="px-3 py-2 rounded-xl border text-sm"
+                  className="px-3 py-2 rounded-xl border text-sm bg-white"
                   style={{ borderColor: RDM_THEME.border }}
                 >
                   <option value="">-- Mata Pelajaran --</option>
@@ -1468,20 +1499,68 @@ export default function RdmWorkspace({
                     </option>
                   ))}
                 </select>
-                <select
-                  value={newPlotting.rombel_id}
-                  onChange={(e) => setNewPlotting({ ...newPlotting, rombel_id: e.target.value })}
-                  className="px-3 py-2 rounded-xl border text-sm"
-                  style={{ borderColor: RDM_THEME.border }}
-                >
-                  <option value="">-- Rombel --</option>
-                  {rombels.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.nama_rombel}
-                    </option>
-                  ))}
-                </select>
               </div>
+
+              {/* Multi-Select Rombel */}
+              <div
+                className="rounded-xl p-3 border space-y-2"
+                style={{ borderColor: RDM_THEME.border, backgroundColor: RDM_THEME.canvas }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-600">
+                    Pilih Rombel ({newPlotting.rombel_ids.length} terpilih):
+                  </span>
+                  {rombels.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSelectAllPlottingRombel}
+                      className="text-xs font-semibold underline"
+                      style={{ color: RDM_THEME.primary }}
+                    >
+                      {newPlotting.rombel_ids.length === rombels.length
+                        ? 'Bersihkan Pilihan'
+                        : 'Pilih Semua Rombel'}
+                    </button>
+                  )}
+                </div>
+
+                {rombels.length === 0 ? (
+                  <p className="text-xs text-slate-400">Belum ada rombel terdaftar.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {rombels.map((r) => {
+                      const selected = newPlotting.rombel_ids.some(
+                        (id) => String(id) === String(r.id)
+                      );
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => handleTogglePlottingRombel(r.id)}
+                          className="px-3 py-1.5 rounded-xl text-xs font-semibold border transition"
+                          style={
+                            selected
+                              ? {
+                                  backgroundColor: RDM_THEME.primary,
+                                  color: '#FFFFFF',
+                                  borderColor: RDM_THEME.primary,
+                                }
+                              : {
+                                  backgroundColor: '#FFFFFF',
+                                  color: '#334155',
+                                  borderColor: RDM_THEME.border,
+                                }
+                          }
+                        >
+                          {selected ? '✓ ' : ''}
+                          {r.nama_rombel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs text-slate-500 mb-1">Bobot Sumatif Materi / TP (%)</label>
