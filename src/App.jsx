@@ -401,18 +401,18 @@ export default function App() {
             <span>CBT Ujian Online</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveModule('rdm')}
-            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition shadow-sm ${
-              activeModule === 'rdm'
-                ? 'bg-[#7C65A9] text-white'
-                : 'bg-[#FAF8F5] text-[#574182] border border-[#D8CEF0] hover:bg-[#EFEAF8]'
-            }`}
-          >
-            <BookOpen className="w-4 h-4" />
-            <span>Rapor Digital (RDM)</span>
-          </button>
+        <button
+  type="button"
+  onClick={() => setActiveModule('rdm')}
+  className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition shadow-sm ${
+    activeModule === 'rdm'
+      ? 'bg-indigo-900 text-white'
+      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+  }`}
+>
+  <BookOpen className="w-4 h-4" />
+  <span>Rapor Digital (RDM)</span>
+</button>
         </div>
 
         {activeModule === 'rdm' ? (
