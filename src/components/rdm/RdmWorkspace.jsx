@@ -343,19 +343,35 @@ export default function RdmWorkspace({
     e.preventDefault();
     setSaving(true);
     try {
-      const payload = { ...madrasah, updated_at: new Date().toISOString() };
-      delete payload.id;
-      if (madrasah.id) {
-        const { error } = await supabase.from('rdm_madrasah').update(payload).eq('id', madrasah.id);
-        if (error) throw error;
-      } else {
-        const { error } = await supabase.from('rdm_madrasah').insert(payload);
-        if (error) throw error;
+      const payload = {
+        nsm: String(madrasah.nsm || '').trim(),
+        npsn: String(madrasah.npsn || '').trim() || null,
+        nama_madrasah: String(madrasah.nama_madrasah || '').trim(),
+        jenjang: madrasah.jenjang || 'MTs',
+        alamat: madrasah.alamat || null,
+        kabupaten: madrasah.kabupaten || null,
+        provinsi: madrasah.provinsi || null,
+        nama_kepsek: String(madrasah.nama_kepsek || '').trim() || null,
+        nip_kepsek: String(madrasah.nip_kepsek || '').trim() || null,
+      };
+
+      const query = madrasah.id
+        ? supabase.from('rdm_madrasah').update(payload).eq('id', madrasah.id).select().maybeSingle()
+        : supabase.from('rdm_madrasah').insert(payload).select().maybeSingle();
+
+      const { data, error } = await query;
+      if (error) throw error;
+
+      if (data) {
+        setMadrasah((prev) => ({ ...prev, ...data }));
       }
       await loadRdmData();
       showToast?.('Profil madrasah berhasil disimpan.');
     } catch (err) {
-      showToast?.('Gagal menyimpan profil madrasah.', 'error');
+      console.error('Error save madrasah:', err);
+      const detail =
+        err?.message || err?.details || 'Periksa struktur kolom tabel rdm_madrasah di Supabase.';
+      showToast?.(`Gagal menyimpan profil: ${detail}`, 'error');
     } finally {
       setSaving(false);
     }
