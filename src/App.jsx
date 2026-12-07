@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   Eye,
   ArrowLeftCircle,
+  BookOpen,
+  MonitorCheck,
 } from 'lucide-react';
 import { supabase } from './lib/supabase';
 import LoginPage from './components/auth/LoginPage';
@@ -13,6 +15,7 @@ import TeacherDashboard from './components/teacher/TeacherDashboard';
 import StudentDashboard from './components/student/StudentDashboard';
 import StudentExamRoom from './components/student/StudentExamRoom';
 import PrincipalDashboard from './components/kepsek/PrincipalDashboard';
+import RdmWorkspace from './components/rdm/RdmWorkspace';
 import Footer from './components/common/Footer';
 
 export default function App() {
@@ -22,6 +25,7 @@ export default function App() {
   const [startingExamId, setStartingExamId] = useState(null);
   const [toast, setToast] = useState(null);
   const [proctorPin, setProctorPin] = useState('202601');
+  const [activeModule, setActiveModule] = useState('cbt'); // 'cbt' | 'rdm'
 
   const [users, setUsers] = useState([]);
   const [exams, setExams] = useState([]);
@@ -261,6 +265,7 @@ export default function App() {
     setCurrentUser(null);
     setImpersonatorAdmin(null);
     setActiveExam(null);
+    setActiveModule('cbt');
     localStorage.removeItem('ujianguard_user');
     sessionStorage.removeItem('ujianguard_impersonator_admin');
     sessionStorage.removeItem('ujianguard_impersonated_user');
@@ -308,7 +313,7 @@ export default function App() {
       {toast && <ToastBanner toast={toast} />}
 
       {impersonatorAdmin && (
-        <div className="bg-amber-400 text-slate-950 px-4 py-2.5 shadow-md sticky top-0 z-40 border-b-2 border-amber-500">
+        <div className="bg-amber-400 text-slate-950 px-4 py-2.5 shadow-md sticky top-0 z-40 border-b-2 border-amber-500 print:hidden">
           <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
             <div className="flex items-center gap-2">
               <Eye className="w-4 h-4 shrink-0 text-slate-900" />
@@ -333,12 +338,20 @@ export default function App() {
         </div>
       )}
 
-      <header className={`bg-indigo-950 text-white shadow-md sticky ${impersonatorAdmin ? 'top-[44px]' : 'top-0'} z-30`}>
+      <header
+        className={`bg-indigo-950 text-white shadow-md sticky ${
+          impersonatorAdmin ? 'top-[44px]' : 'top-0'
+        } z-30 print:hidden`}
+      >
         <div className="max-w-6xl mx-auto px-4 py-3.5 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <img src="/logo.png" alt="Logo" className="w-9 h-9 object-contain" />
             <div>
-              <h1 className="font-bold text-base sm:text-lg leading-tight">Ujian Online MTs Subanul Yaum</h1>
+              <h1 className="font-bold text-base sm:text-lg leading-tight">
+                {activeModule === 'rdm'
+                  ? 'Rapor Digital MTs Subanul Yaum'
+                  : 'Ujian Online MTs Subanul Yaum'}
+              </h1>
               <p className="text-[11px] text-indigo-300 uppercase tracking-wider font-semibold">
                 {getRoleLabel(currentUser.role)}
               </p>
@@ -373,58 +386,101 @@ export default function App() {
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6">
-        {currentUser.role === 'admin' && (
-          <AdminDashboard
+        {/* Switcher Portal: CBT Ujian vs Rapor Digital (RDM) */}
+        <div className="flex flex-wrap items-center gap-2 mb-5 print:hidden">
+          <button
+            type="button"
+            onClick={() => setActiveModule('cbt')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition shadow-sm ${
+              activeModule === 'cbt'
+                ? 'bg-indigo-900 text-white'
+                : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <MonitorCheck className="w-4 h-4" />
+            <span>CBT Ujian Online</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveModule('rdm')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition shadow-sm ${
+              activeModule === 'rdm'
+                ? 'bg-[#7C65A9] text-white'
+                : 'bg-[#FAF8F5] text-[#574182] border border-[#D8CEF0] hover:bg-[#EFEAF8]'
+            }`}
+          >
+            <BookOpen className="w-4 h-4" />
+            <span>Rapor Digital (RDM)</span>
+          </button>
+        </div>
+
+        {activeModule === 'rdm' ? (
+          <RdmWorkspace
             currentUser={currentUser}
             users={users}
             exams={exams}
             submissions={submissions}
-            schedules={schedules}
-            proctorPin={proctorPin}
-            onUpdateProctorPin={setProctorPin}
-            onImpersonateUser={handleImpersonateUser}
-            refreshData={fetchAllData}
             showToast={showToast}
           />
-        )}
+        ) : (
+          <>
+            {currentUser.role === 'admin' && (
+              <AdminDashboard
+                currentUser={currentUser}
+                users={users}
+                exams={exams}
+                submissions={submissions}
+                schedules={schedules}
+                proctorPin={proctorPin}
+                onUpdateProctorPin={setProctorPin}
+                onImpersonateUser={handleImpersonateUser}
+                refreshData={fetchAllData}
+                showToast={showToast}
+              />
+            )}
 
-        {currentUser.role === 'kepsek' && (
-          <PrincipalDashboard
-            currentUser={currentUser}
-            users={users}
-            exams={exams}
-            submissions={submissions}
-            schedules={schedules}
-            refreshData={fetchAllData}
-            showToast={showToast}
-          />
-        )}
+            {currentUser.role === 'kepsek' && (
+              <PrincipalDashboard
+                currentUser={currentUser}
+                users={users}
+                exams={exams}
+                submissions={submissions}
+                schedules={schedules}
+                refreshData={fetchAllData}
+                showToast={showToast}
+              />
+            )}
 
-        {currentUser.role === 'guru' && (
-          <TeacherDashboard
-            currentUser={currentUser}
-            exams={exams}
-            submissions={submissions}
-            users={users}
-            schedules={schedules}
-            refreshData={fetchAllData}
-            showToast={showToast}
-          />
-        )}
+            {currentUser.role === 'guru' && (
+              <TeacherDashboard
+                currentUser={currentUser}
+                exams={exams}
+                submissions={submissions}
+                users={users}
+                schedules={schedules}
+                refreshData={fetchAllData}
+                showToast={showToast}
+              />
+            )}
 
-        {currentUser.role === 'siswa' && (
-          <StudentDashboard
-            currentUser={currentUser}
-            exams={exams}
-            submissions={submissions}
-            schedules={schedules}
-            startingExamId={startingExamId}
-            onStartExam={handleStartStudentExam}
-            showToast={showToast}
-          />
+            {currentUser.role === 'siswa' && (
+              <StudentDashboard
+                currentUser={currentUser}
+                exams={exams}
+                submissions={submissions}
+                schedules={schedules}
+                startingExamId={startingExamId}
+                onStartExam={handleStartStudentExam}
+                showToast={showToast}
+              />
+            )}
+          </>
         )}
       </main>
-      <Footer />
+      <div className="print:hidden">
+        <Footer />
+      </div>
     </div>
   );
 }
@@ -432,7 +488,7 @@ export default function App() {
 function ToastBanner({ toast }) {
   return (
     <div
-      className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-xl text-white text-sm font-medium flex items-center gap-2.5 animate-bounce ${
+      className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-xl text-white text-sm font-medium flex items-center gap-2.5 animate-bounce print:hidden ${
         toast.type === 'error' ? 'bg-rose-600' : 'bg-emerald-600'
       }`}
     >
